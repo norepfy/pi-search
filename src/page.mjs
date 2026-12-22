@@ -107,6 +107,27 @@ async function direct(url, signal, depth = 0, policy = {}) {
   return { html: text };
 }
 
+// A fragment may name a heading (not a container), or an old-style anchor
+// immediately before it. Keep nested topics but stop at the next peer.
+function anchoredText(target) {
+  if (!target) return;
+  const details = target.closest("summary")?.closest("details");
+  if (details) return details.textContent;
+  const headings = "h1,h2,h3,h4,h5,h6";
+  const heading =
+    target.closest(headings) ??
+    (target.matches("a:empty") && target.nextElementSibling?.matches(headings) ? target.nextElementSibling : null);
+  if (heading) {
+    const chunks = [heading.textContent];
+    for (let node = heading.nextSibling; node; node = node.nextSibling) {
+      if (node.matches?.(headings) && node.tagName <= heading.tagName) break;
+      if (node.nodeType === 1 || node.nodeType === 3) chunks.push(node.textContent);
+    }
+    if (chunks.slice(1).join("").trim()) return chunks.join("");
+  }
+  return target.closest("dl,section,article")?.textContent;
+}
+
 export async function extract(text, fragment = "", focus = {}) {
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
@@ -128,9 +149,14 @@ export async function extract(text, fragment = "", focus = {}) {
   }
   let target;
   try {
-    if (fragment) target = document.getElementById(decodeURIComponent(fragment.slice(1)));
+    if (fragment) {
+      const id = decodeURIComponent(fragment.slice(1));
+      target =
+        document.getElementById(id) ??
+        [...document.querySelectorAll("a[name]")].find((a) => a.getAttribute("name") === id);
+    }
   } catch {}
-  let section = target?.closest("dl,section,article");
+  let section = anchoredText(target);
   // Documentation generators commonly put the qualified symbol in the definition id.
   if (!section && focus.match) {
     const symbol = focus.match.trim().toLowerCase().replace(/\(\)$/, "");
@@ -138,11 +164,11 @@ export async function extract(text, fragment = "", focus = {}) {
       const id = node.id.toLowerCase();
       return id === symbol || id.endsWith("." + symbol);
     });
-    if (matches.length === 1) section = matches[0].closest("dl");
+    if (matches.length === 1) section = anchoredText(matches[0]);
   }
-  if (section?.textContent.trim()) {
+  if (section?.trim()) {
     focus.section = true;
-    return section.textContent;
+    return section;
   }
   if (main?.textContent.trim()) return main.textContent;
   const fallback = document.body.innerText;
