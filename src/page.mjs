@@ -32,10 +32,15 @@ export function githubStatus() {
 
 class Blocked extends Error {}
 class Denied extends Error {}
+class Unresolved extends Error {}
+class Missing extends Error {}
 async function check(url) {
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) throw new Blocked();
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = await lookup(host, { all: true });
+  const addresses = await lookup(host, { all: true }).catch((error) => {
+    if (error.code === "ENOTFOUND") throw new Unresolved();
+    throw error;
+  });
   if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== "unicast"))
     throw new Blocked();
   return addresses[0];
@@ -85,6 +90,10 @@ async function direct(url, signal, depth = 0, policy = {}) {
   if (age) policy.ttl = Math.min(policy.ttl, Number(age[1]) * 1000);
   const type = response.headers["content-type"] ?? "";
   const status = response.statusCode;
+  if (status === 404 || status === 410) {
+    response.destroy();
+    throw new Missing("HTTP " + status);
+  }
   if (status === 401 || status === 403) {
     response.destroy();
     throw new Denied();
@@ -246,7 +255,7 @@ async function github(url, signal) {
 
 export async function readPage({ url: value, match, offset = 0 }, config, parent, cache) {
   const failed = [];
-  let partial;
+  let partial, warning;
   try {
     const url = new URL(value);
     const local = new URL(url);
@@ -295,7 +304,8 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
           .replace(/ *\r?\n[ \r\n]*/g, "\n");
         if (!text || /^just a moment\b/i.test(text)) throw Error();
       } catch (e) {
-        if (e instanceof Blocked || e instanceof Denied) throw e;
+        if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
+        if (e instanceof Missing) warning = e.message + " from site; fallback may be stale. Verify another URL.";
         parent?.throwIfAborted();
         failed.push(id);
         continue;
@@ -322,6 +332,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         "] " +
         (id === "http" ? local.href : url.href) +
         "\n" +
+        (warning ? warning + "\n" : "") +
         text.slice(offset, next) +
         (text.length > next ? "\n… offset=" + next : "");
       if (!focus.shell || focus.section) return result;
@@ -331,7 +342,9 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
   } catch (e) {
     parent?.throwIfAborted();
     if (e instanceof Denied) throw Error("Access denied by site");
+    if (e instanceof Unresolved) throw Error("URL host did not resolve. Verify another URL before citing.");
     throw Error("Invalid or non-public URL");
   }
+  if (warning) throw Error(warning);
   throw Error(failed.length ? "Read failed: " + failed.join(", ") : "No applicable reader in /scoped-search");
 }
