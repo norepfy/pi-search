@@ -5,6 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
+import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
 import { mcpContent, request } from "./search.mjs";
 
 export const readers = {
@@ -54,8 +55,9 @@ function localOnly(url) {
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = sessionCache(8, now);
   return async (url, caller, output) => {
-    const result = await pages(url.href, caller, async (signal) => {
-      const policy = { ttl: 60000 };
+    const localPdf = output?.localPdf === true;
+    const result = await pages(localPdf ? "pdf:" + url.href : url.href, caller, async (signal) => {
+      const policy = { ttl: 60000, localPdf };
       let text;
       try {
         text = await fetchPage(url, signal, 0, policy);
@@ -63,7 +65,7 @@ export function pageCache(fetchPage = direct, now = Date.now) {
         // Even an unsupported response (e.g. binary) can prohibit storage.
         return { value: { error, ttl: policy.ttl }, ttl: 0 };
       }
-      const body = text?.html ?? text;
+      const body = text?.html ?? text?.pdf ?? text;
       const reusable =
         body?.trim() &&
         policy.ttl &&
@@ -93,7 +95,10 @@ async function direct(url, signal, depth = 0, policy = {}) {
           signal,
           family: ip.family,
           lookup: (_, opts, cb) => cb(null, ip.address, ip.family),
-          headers: { "user-agent": "pi-search/0.1", accept: "text/html,text/plain,text/markdown" },
+          headers: {
+            "user-agent": "pi-search/0.1",
+            accept: "text/html,text/plain,text/markdown" + (policy.localPdf ? ",application/pdf" : ""),
+          },
         },
         resolve,
       )
@@ -118,17 +123,23 @@ async function direct(url, signal, depth = 0, policy = {}) {
     if (depth >= 4) throw new Blocked();
     return direct(new URL(response.headers.location, url), signal, depth + 1, policy);
   }
-  if (status !== 200 || !/^text\/|^application\/(?:json|xhtml\+xml)/i.test(type)) {
+  const pdf = policy.localPdf && /^application\/pdf(?:\s*;|$)/i.test(type);
+  if (status !== 200 || (!pdf && !/^text\/|^application\/(?:json|xhtml\+xml)/i.test(type))) {
     response.destroy();
     throw Error();
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of response) {
-    if ((size += chunk.length) > 3000000) throw Error();
+    if ((size += chunk.length) > (pdf ? 6000000 : 3000000)) {
+      if (pdf) throw new PdfFailure("PDF exceeds 6 MB");
+      throw Error();
+    }
     chunks.push(chunk);
   }
-  const text = Buffer.concat(chunks).toString();
+  const bytes = Buffer.concat(chunks);
+  if (pdf) return pdfText(bytes, signal);
+  const text = bytes.toString();
   if (!type.includes("html")) return text;
   return { html: text };
 }
@@ -288,7 +299,7 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
   if (reader !== undefined && !config.read.includes(reader))
     throw Error("Reader not enabled. Check /scoped-search.");
   const failed = [];
-  let partial, missing;
+  let partial, missing, pdfFailure;
   try {
     const url = new URL(value);
     const local = new URL(url);
@@ -298,7 +309,10 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
     const order = git
       ? ["gh", "http"].filter((id) => config.read.includes(id))
       : config.read.filter((id) => id !== "gh" && (!restricted || id === "http"));
-    const policy = { ttl: 60000 };
+    const policy = {
+      ttl: 60000,
+      localPdf: config.localPdf === true && (!reader || reader === "http"),
+    };
     // Preserve any earlier direct access check even for explicitly selected hosted readers.
     const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);
     for (const id of order) {
@@ -306,14 +320,17 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
       parent?.throwIfAborted();
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
-      let text, extracted;
+      let text, extracted, pdf;
       const focus = { match, section: false };
+      const select = (part) =>
+        matchingText(part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g, "\n"), focus, config.maxChars);
       try {
         if (id !== "http") await check(url);
         if (id === "http") {
           const page = cache && !git ? await cache(url, signal, policy) : await direct(url, signal, 0, policy);
           if (reader && id !== reader) continue;
-          text = await selection(page, local.hash, focus);
+          if (page.pdf) pdf = page.pdf;
+          else text = await selection(page, local.hash, focus);
         }
         if (id === "gh") text = await github(url, signal);
         if (id === "exa-mcp") {
@@ -338,17 +355,18 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
               policy,
             )
           ).results[0].content;
-        extracted = text.trim();
-        text = extracted.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g, "\n");
-        if (!text || /^just a moment\b/i.test(text)) throw Error();
+        extracted = pdf ?? text.trim();
+        if (!extracted || /^just a moment\b/i.test(extracted)) throw Error();
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
         if (e instanceof Missing) missing = e.message + " from site.";
         parent?.throwIfAborted();
         failed.push(id);
+        if (e instanceof PdfFailure) pdfFailure = e.message;
         continue;
       }
-      text = matchingText(text, focus, config.maxChars);
+      const view = pdf && pdfView(pdf, local.hash, select, offset);
+      text = view ? view.text : select(extracted);
       const next = offset + config.maxChars;
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);
@@ -368,19 +386,19 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         (extracted.length > config.maxChars || !text)
       ) {
         parent?.throwIfAborted();
-        const path = await files.save(extracted);
+        const path = await files.save(view ? view.file() : extracted);
         parent?.throwIfAborted();
         if (path) notes.push((focus.section ? "Extracted section: " : "Extracted text: ") + path);
       }
       const result =
         "[" +
         id +
-        (focus.embedded ? " · embedded data" : "") +
+        (pdf ? " · PDF text only" : focus.embedded ? " · embedded data" : "") +
         "] " +
         (id === "http" ? local.href : url.href) +
         "\n" +
         (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
-        (text ? text.slice(offset, next) : "No match in extracted text.") +
+        (text ? (view?.continued ?? "") + text.slice(offset, next) : "No match in extracted text.") +
         (notes.length ? "\n" + notes.join("\n") : "");
       if (!focus.shell || focus.section) return result;
       partial = result;
@@ -393,5 +411,6 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
     throw Error("Invalid or non-public URL");
   }
   if (missing) throw Error(missing + " Verify another URL before citing.");
-  throw Error(failed.length ? "Read failed: " + failed.join(", ") : "No applicable reader in /scoped-search");
+  if (!failed.length) throw Error("No applicable reader in /scoped-search");
+  throw Error("Read failed: " + failed.join(", ") + (pdfFailure ? " (" + pdfFailure + ")" : ""));
 }

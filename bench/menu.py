@@ -73,15 +73,19 @@ def run(folder):
         expect("› [2] Exa MCP", b"\x1b[1;2B")
         expect("› [1] Exa MCP", b"\x1b[1;2A")
         expect("› [2] Exa MCP", b"J")
-        expect("Try in order", b"\t")
+        expect("pdftotext): Off", b"\t")
+        expect("pdftotext): On", b"p")
         expect("› [2] HTTP", b"\x1b[1;2B")
         expect("Saved:", b"\r")
         path = agent / "pi-search.json"
         saved = json.loads(path.read_text())
         assert saved["search"] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["read"] == ["jina", "http", "keenable"]
+        assert saved["localPdf"] is True
         assert "[1] Parallel MCP" in command("/scoped-search", "Esc Cancel")
         expect("› [2] Parallel MCP", b"J")
+        expect("pdftotext): On", b"\t")
+        expect("pdftotext): Off", b"p")
         os.write(fd, b"\x1b")
         time.sleep(0.35)
         assert json.loads(path.read_text()) == saved

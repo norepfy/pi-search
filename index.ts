@@ -108,7 +108,9 @@ export default function (pi: ExtensionAPI) {
               if (pos < 0) list.push(id);
               else list.splice(pos, 1);
               cursor = ids().indexOf(id);
-            } else if (matchesKey(data, "p") && kind === "search") {
+            } else if (matchesKey(data, "p") && kind === "read") {
+              config.localPdf = !config.localPdf;
+            } else if (matchesKey(data, "p")) {
               config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
             } else {
               const up = matchesKey(data, Key.shift(Key.up)) || matchesKey(data, Key.shift("k"));
@@ -131,7 +133,7 @@ export default function (pi: ExtensionAPI) {
             const mode =
               kind === "search"
                 ? "Parallel: " + (config.width === "auto" ? "Auto" : config.width)
-                : "Try in order";
+                : "Try in order   p Local PDF (HTTP · pdftotext): " + (config.localPdf ? "On" : "Off");
             return [
               theme.fg("accent", "Pi Search   " + page + "   " + mode),
               ...ids().map((id, i) => {
