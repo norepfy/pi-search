@@ -410,6 +410,7 @@ async function run(arm, task, round) {
         error: m.isError,
         chars: text.length,
         ...(focus && { turn: row.turns, atMs: Date.now() - started }),
+        ...(focus && text.includes("\nUnmatched page opening:\n") && { preview: true }),
         head: text.replaceAll(cwd, "<run>").slice(0, 140),
       });
     }
