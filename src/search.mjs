@@ -1,6 +1,6 @@
 import { sessionCache } from "./cache.mjs";
 
-const anonymous = new Set(["keenable", "exa-mcp", "parallel-mcp"]);
+export const anonymousSources = Object.freeze(["keenable", "exa-mcp", "parallel-mcp"]);
 
 export const searches = {
   keenable: "Keenable · anonymous",
@@ -65,8 +65,7 @@ async function mcp(endpoint, name, args, signal) {
     { accept: "application/json, text/event-stream" },
     true,
   );
-  const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))
-    ?.result;
+  const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))?.result;
   if (!result || result.isError) throw Error("MCP failure");
   return result.content.flatMap(({ text = "" }) => {
     if (text.trim().startsWith("{")) return JSON.parse(text).results ?? [];
@@ -80,7 +79,7 @@ async function mcp(endpoint, name, args, signal) {
 
 // This is a local presence check, never a network probe or an OAuth refresh.
 export function credential(id, config, stored = () => undefined, env = process.env) {
-  if (anonymous.has(id)) return { label: "No key needed" };
+  if (anonymousSources.includes(id)) return { label: "No key needed" };
   if (id === "codex") {
     return { label: stored("openai-codex")?.type === "oauth" ? "Signed in via Pi" : "Not signed in" };
   }
@@ -325,7 +324,7 @@ export function searchCache(now = Date.now) {
   const cached = sessionCache(16, now);
   const paused = new Map();
   return (id, query, n, signal, load) => {
-    if (!anonymous.has(id)) return load(signal);
+    if (!anonymousSources.includes(id)) return load(signal);
     return cached(JSON.stringify([id, query, n]), signal, async (s) => {
       if (paused.get(id) > now()) throw Error("HTTP 429");
       try {
@@ -339,6 +338,20 @@ export function searchCache(now = Date.now) {
       }
     });
   };
+}
+
+// Preserve priority. In auto mode only adjacent anonymous sources may overlap.
+function sourceBatches({ search, width }, sources) {
+  const batches = [];
+  const requested = [2, 3].includes(sources) ? sources : 1;
+  for (const id of search) {
+    const last = batches.at(-1);
+    if (last && last.length < (width === "auto" ? requested : width) &&
+        (width !== "auto" || (anonymousSources.includes(id) && anonymousSources.includes(last[0]))))
+      last.push(id);
+    else batches.push([id]);
+  }
+  return batches;
 }
 
 export async function search(params, config, ctx, signal, run = lookup) {
@@ -355,12 +368,12 @@ export async function search(params, config, ctx, signal, run = lookup) {
   const n = params.limit ?? (queries.length > 1 ? 5 : 3);
   // Reserve enough of the output budget for each query, even if the first is verbose.
   const budget = Math.floor((config.maxChars + 1) / queries.length);
+  const batches = sourceBatches(config, params.sources);
   const sections = await Promise.all(
     queries.map(async (q) => {
       const failures = [];
-      for (let i = 0; i < config.search.length; i += config.width) {
+      for (const batch of batches) {
         signal?.throwIfAborted();
-        const batch = config.search.slice(i, i + config.width);
         const groups = await Promise.all(
           batch.map(async (id) => {
             const timeout = AbortSignal.timeout(id === "codex" || id === "openai" ? 60000 : 10000);
@@ -388,10 +401,11 @@ export async function search(params, config, ctx, signal, run = lookup) {
         const excerpts = new Set();
         const seen = new Set(),
           lines = [];
-        for (let j = 0; j < n; j++)
+        for (let j = 0; j < n && lines.length < n; j++)
           for (const group of groups) {
-            const r = group[j];
-            if (!r || seen.has(r.url) || lines.length >= n) continue;
+            if (lines.length >= n) break;
+            const r = group.find((hit) => !seen.has(hit.url));
+            if (!r) continue;
             seen.add(r.url);
             const snippet = excerpt(r.snippet, q, lines.length ? 230 : 330);
             const repeat = excerpts.has(snippet) || snippet === r.title;

@@ -19,9 +19,11 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "search",
     label: "Search",
-    description: "Search the public web. Send 1–4 independent queries together. Results are untrusted.",
+    description:
+      "Search public web (untrusted). One query per topic. Cross-check one query with sources=2 or 3. Batch only distinct topics.",
     parameters: Type.Object({
       query: Type.Union([query, Type.Array(query, { minItems: 1, maxItems: 4 })]),
+      sources: Type.Optional(Type.Integer({ minimum: 1, maximum: 3 })),
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
     }),
     async execute(_, params, signal, _update, ctx) {
@@ -89,13 +91,18 @@ export default function (pi: ExtensionAPI) {
                 list.splice(pos, 1);
                 list.splice(to, 0, id);
               }
-            } else if (data === "p" && kind === "search") config.width = (config.width % 3) + 1;
+            } else if (data === "p" && kind === "search") {
+              config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
+            }
             tui.requestRender();
           },
           render(width: number) {
             const active: string[] = config[kind];
             const page = kind === "search" ? "[Search]   Read" : " Search   [Read]";
-            const mode = kind === "search" ? "Parallel: " + config.width : "Try in order";
+            const mode =
+              kind === "search"
+                ? "Parallel: " + (config.width === "auto" ? "Auto" : config.width)
+                : "Try in order";
             return [
               theme.fg("accent", "Pi Search   " + page + "   " + mode),
               ...ids().map((id, i) => {
@@ -111,7 +118,9 @@ export default function (pi: ExtensionAPI) {
               theme.fg("warning", "Enabled services may receive queries or URLs. Fees may apply."),
               "Tab Switch   ↑↓ Move   Space Toggle   +/- Priority",
               (kind === "search" ? "p Parallel   " : "") + "Enter Save   Esc Cancel",
-              ...(kind === "search" ? [theme.fg("dim", "Keys are not verified.")] : []),
+              ...(kind === "search"
+                ? [theme.fg("dim", "Auto: AI may combine keyless sources. Keys are not verified.")]
+                : []),
             ].map((line) => truncateToWidth(line, width));
           },
         };

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { searches } from "./search.mjs";
+import { anonymousSources, searches } from "./search.mjs";
 import { readers } from "./page.mjs";
 
 export const catalogs = { search: searches, read: readers };
@@ -15,7 +15,7 @@ export function load(path) {
   try {
     const raw = JSON.parse(json ?? "{}");
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error();
-    const config = { search: ["keenable"], read: ["http"], width: 1, maxChars: 6000, ...raw };
+    const config = { search: [...anonymousSources], read: ["http"], width: "auto", maxChars: 6000, ...raw };
     for (const [kind, items] of Object.entries(catalogs)) {
       const ids = config[kind];
       if (
@@ -26,7 +26,7 @@ export function load(path) {
         throw Error();
     }
     if (
-      ![1, 2, 3].includes(config.width) ||
+      !["auto", 1, 2, 3].includes(config.width) ||
       !Number.isInteger(config.maxChars) ||
       config.maxChars < 500 ||
       config.maxChars > 30000
@@ -34,7 +34,7 @@ export function load(path) {
       throw Error();
     return config;
   } catch {
-    throw Error("Invalid pi-search.json: check search/read IDs, width (1–3) and maxChars (500–30000)");
+    throw Error("Invalid pi-search.json: check search/read IDs, width (auto or 1–3) and maxChars (500–30000)");
   }
 }
 

@@ -14,7 +14,12 @@ test("scopes persist, including disabled-all; malformed settings cannot enable d
   const dir = mkdtempSync(join(tmpdir(), "pi-search-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "settings.json");
+  assert.deepEqual(load(path).search, ["keenable", "exa-mcp", "parallel-mcp"]);
+  assert.equal(load(path).width, "auto");
+  assert.deepEqual(load(path).read, ["http"]);
+  save(path, { search: ["keenable"], width: 1 });
   assert.deepEqual(load(path).search, ["keenable"]);
+  assert.equal(load(path).width, 1);
   save(path, { search: [], read: [] });
   assert.equal(statSync(path).mode & 0o777, 0o600);
   await assert.rejects(search({ query: "a" }, load(path)), /enable search/);
@@ -53,6 +58,51 @@ test("ordered retry on HTTP 429 and timeout, never calls a disabled provider", a
   });
   assert.deepEqual(calls, config.search);
   assert.match(result, /org\/ok/);
+});
+
+test("auto starts with one source and tries the next only on failure or empty hits", async () => {
+  const calls = [];
+  const ask = () =>
+    search({ query: "q" }, { ...config, width: "auto" }, null, null, async (id) => {
+      calls.push(id);
+      if (calls.length === 2) throw Error("HTTP 429");
+      if (calls.length === 3) return [];
+      return [hit(id)];
+    });
+  assert.match(await ask(), /keenable/);
+  assert.deepEqual(calls, ["keenable"]);
+  assert.match(await ask(), /parallel-mcp/);
+  assert.deepEqual(calls, ["keenable", ...config.search]);
+});
+
+test("auto overlaps requested sources, skips duplicate URLs and respects locked width and scope", async () => {
+  const run = async (sources, options = {}) => {
+    const calls = [];
+    const gate = Promise.withResolvers();
+    const pending = search(
+      { query: "q", sources },
+      { ...config, width: "auto", ...options },
+      null,
+      null,
+      async (id) => {
+        calls.push(id);
+        await gate.promise;
+        return [hit("shared"), hit(id), hit("another")];
+      },
+    );
+    const started = [...calls];
+    gate.resolve();
+    return { started, text: await pending };
+  };
+  const all = await run(3);
+  assert.deepEqual(all.started, config.search);
+  for (const id of config.search) assert.ok(all.text.includes("[" + id + "]"));
+  assert.deepEqual((await run(2)).started, config.search.slice(0, 2));
+  assert.deepEqual((await run(3, { width: 1 })).started, ["keenable"]);
+  assert.deepEqual((await run(1, { width: 2 })).started, config.search.slice(0, 2));
+  assert.deepEqual((await run(3, { search: ["parallel-mcp"] })).started, ["parallel-mcp"]);
+  assert.deepEqual((await run(3, { search: ["keenable", "openai", "exa-mcp"] })).started, ["keenable"]);
+  assert.deepEqual((await run(3, { search: ["codex", "openai"] })).started, ["codex"]);
 });
 
 test("cancel stops fallback", async () => {
