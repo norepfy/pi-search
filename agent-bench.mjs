@@ -1,0 +1,177 @@
+// Run only trusted local copies; Pi sessions use the user's subscription and gh login.
+import { spawn } from "node:child_process";
+import { mkdtempSync, cpSync, readFileSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+const [lite, access, rounds = "2", count = "5"] = process.argv.slice(2);
+const model = process.env.BENCH_MODEL ?? "openai-codex/gpt-6-luna";
+const tasks = [
+  [
+    "repo",
+    "搜索 Mozilla Readability 的 GitHub 仓库，给出仓库 URL 和 npm 包名。",
+    /github.com\/mozilla\/readability/i,
+    /@mozilla\/readability/i,
+  ],
+  [
+    "versions",
+    "分别搜索 Python asyncio.TaskGroup 和 Node.js AbortSignal.any 的官方文档。前者在哪个 Python 版本加入？后者在 Node 18.x 和 20.x 分别从哪个小版本加入？每项附官方链接。",
+    /3\.11/,
+    /18\.17/,
+    /20\.3/,
+    /docs.python.org/,
+    /nodejs.org/,
+  ],
+  [
+    "issue",
+    "读取 https://github.com/mozilla/readability/issues/700 ，给出原始英文标题、作者账号及链接。",
+    /malformed images and paragraphs \(safari gets it right\)/i,
+    /vprelovac/i,
+    /github.com\/mozilla\/readability\/issues\/700/,
+  ],
+  [
+    "long",
+    "Read https://docs.python.org/3/library/itertools.html . For batched, give the Python versions when it was added and when strict was added. Name the exception for an incomplete final batch with strict=True. Cite the URL.",
+    /3\.12/,
+    /3\.13/,
+    /ValueError/,
+    /docs.python.org\/3\/library\/itertools/,
+  ],
+  [
+    "zh",
+    "阅读 https://developer.mozilla.org/zh-CN/docs/Web/API/AbortSignal/timeout_static ，指出超时触发的异常名称和用户主动中止的异常名称，以及计时是基于活动时间还是实际经过时间，附链接。",
+    /TimeoutError/,
+    /AbortError/,
+    /活动|活跃|active time/i,
+    /developer.mozilla.org/,
+  ],
+];
+const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
+const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
+const home = homedir();
+async function run(arm, task, round) {
+  const [id, prompt, ...checks] = task;
+  const cwd = mkdtempSync(join(root, "run-"));
+  const json = (name, value) => writeFileSync(join(cwd, name + ".json"), JSON.stringify(value));
+  symlinkSync(
+    join(process.env.PI_CODING_AGENT_DIR || join(home, ".pi/agent"), "auth.json"),
+    join(cwd, "auth.json"),
+  );
+  json("settings", {
+    cacheWarming: "off",
+    compaction: { enabled: false },
+    retry: { provider: { maxRetries: 0 } },
+  });
+  json("pi-search", { search: ["keenable"], read: ["gh", "http"] });
+  json("web-search", {
+    searchProvider: "keenable",
+    webSearch: { allowedProviders: ["keenable"] },
+    fetchRouting: { providers: ["http"] },
+  });
+  mkdirSync(join(cwd, "pi-web-search-lite"));
+  json("pi-web-search-lite/config", {
+    provider: "keenable",
+    apiKeys: { keenable: "anonymous-benchmark" },
+    fetch: { extractors: ["html"] },
+  });
+  const started = Date.now();
+  const child = spawn(
+    "pi",
+    [
+      "--mode",
+      "json",
+      "-p",
+      "--offline",
+      "--no-session",
+      "-ne",
+      "-ns",
+      "-nc",
+      "-np",
+      "--no-themes",
+      "--no-mcp",
+      "--no-builtin-tools",
+      "-e",
+      entries[arm],
+      "--model",
+      model,
+      "--thinking",
+      "low",
+      prompt + " 必须调用联网工具核实，不超过 5 次调用；简短作答，仅给事实和对应来源 URL。",
+    ],
+    {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        PI_CODING_AGENT_DIR: cwd,
+        GH_CONFIG_DIR: process.env.GH_CONFIG_DIR || join(home, ".config/gh"),
+        LANG: "C.UTF-8",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  const row = { round, arm, id, model, tokens: 0, cache: 0, out: 0, turns: 0, tools: [], answer: "" };
+  const timer = setTimeout(() => {
+    row.stop = "timeout";
+    child.kill("SIGKILL");
+  }, 60000);
+  const closed = new Promise((r) => child.once("close", r));
+  for await (const line of createInterface({ input: child.stdout })) {
+    if (!line.startsWith("{")) continue;
+    const { type, message: m } = JSON.parse(line);
+    if (type !== "message_end") continue;
+    const text =
+      m.content
+        ?.filter?.((p) => p.type === "text")
+        .map((p) => p.text)
+        .join(" ") ?? "";
+    if (m.role === "assistant") {
+      row.turns++;
+      row.tokens += m.usage.totalTokens;
+      row.cache += m.usage.cacheRead;
+      row.out += m.usage.output;
+      row.answer = text;
+      if (m.errorMessage) row.stop = m.stopReason;
+      if (row.turns >= 7 && m.stopReason === "toolUse") {
+        row.stop = "budget";
+        child.kill("SIGKILL");
+      }
+    }
+    if (m.role === "toolResult")
+      row.tools.push({ name: m.toolName, error: m.isError, chars: text.length, head: text.slice(0, 140) });
+  }
+  row.exit = await closed;
+  clearTimeout(timer);
+  row.ms = Date.now() - started;
+  row.pass =
+    !row.exit &&
+    !row.stop &&
+    row.tools.some((t) => !t.error && t.name !== "web_enable") &&
+    checks.every((c) => c.test(row.answer));
+  console.log(JSON.stringify(row));
+}
+try {
+  cpSync(resolve(lite, "src"), join(root, "lite"), { recursive: true });
+  // Lite 0.16.0 only supports keyed Keenable; redirect its transport to the same public endpoint.
+  const file = join(root, "lite/providers/keenable.ts");
+  const before = readFileSync(file, "utf8");
+  if (!before.includes("/v1/search`") || !before.includes('"x-api-key": runtime.apiKey'))
+    throw Error("Expected Lite 0.16.0");
+  writeFileSync(
+    file,
+    before
+      .replace("/v1/search`", "/v1/search/public`")
+      .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
+  );
+  for (let r = 1; r <= +rounds; r++)
+    for (const task of tasks.slice(0, +count)) {
+      if (process.env.TASK && task[0] !== process.env.TASK) continue;
+      await Promise.all(
+        Object.keys(entries)
+          .filter((a) => !process.env.ARM || a === process.env.ARM)
+          .map((a) => run(a, task, r)),
+      );
+    }
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}
