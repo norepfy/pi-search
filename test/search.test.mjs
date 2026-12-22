@@ -16,6 +16,8 @@ test("scopes persist, including disabled-all; malformed settings cannot enable d
   const path = join(dir, "settings.json");
   assert.deepEqual(load(path).search, ["keenable", "exa-mcp", "parallel-mcp"]);
   assert.equal(load(path).width, "auto");
+  assert.deepEqual(load(path).read, ["http", "jina", "keenable"]);
+  save(path, { read: ["http"] });
   assert.deepEqual(load(path).read, ["http"]);
   save(path, { search: ["keenable"], width: 1 });
   assert.deepEqual(load(path).search, ["keenable"]);

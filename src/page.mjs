@@ -1,23 +1,39 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
-import { request } from "./search.mjs";
+import { mcpContent, request } from "./search.mjs";
 
 export const readers = {
-  http: "HTTP · local",
-  gh: "GitHub · gh (signed in)",
+  http: "HTTP · Direct",
+  gh: "GitHub · gh",
+  "exa-mcp": "Exa MCP · sends URL",
   jina: "Jina Reader · sends URL",
   keenable: "Keenable Fetch · sends URL",
 };
 
+// Local credential lookup only. No network validation or token in the parent process.
+export function githubStatus() {
+  return new Promise((resolve) => {
+    const child = spawn("gh", ["auth", "token", "--hostname", "github.com"], {
+      stdio: "ignore",
+      timeout: 2000,
+      env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+    });
+    child.once("error", (err) => resolve(err.code === "ENOENT" ? "Not installed" : "Unavailable"));
+    child.once("close", (code) =>
+      resolve(code === 0 ? "Signed in" : code === null ? "Unavailable" : "Not signed in"),
+    );
+  });
+}
+
 class Blocked extends Error {}
+class Denied extends Error {}
 async function check(url) {
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port)
-    throw new Blocked();
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) throw new Blocked();
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = await lookup(host, { all: true });
   if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== "unicast"))
@@ -67,6 +83,10 @@ async function direct(url, signal, depth = 0, policy = {}) {
   if (age) policy.ttl = Math.min(policy.ttl, Number(age[1]) * 1000);
   const type = response.headers["content-type"] ?? "";
   const status = response.statusCode;
+  if (status === 401 || status === 403) {
+    response.destroy();
+    throw new Denied();
+  }
   if (status >= 300 && status < 400 && response.headers.location) {
     response.destroy();
     if (depth >= 4) throw new Blocked();
@@ -88,20 +108,24 @@ async function direct(url, signal, depth = 0, policy = {}) {
 }
 
 export async function extract(text, fragment = "", focus = {}) {
-  const [{ parseHTML }, { Readability }] = await Promise.all([
-    import("linkedom"),
-    import("@mozilla/readability"),
-  ]);
+  const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
+  const scripted = !!document.querySelector("script");
   for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
     node.remove();
   // textContent omits cell and block boundaries when HTML is minified.
   for (const cell of document.querySelectorAll("th + th, td + td, th + td, td + th")) cell.before(" ");
   // Optional closing tags can leave adjacent rows nested in the parser.
   for (const row of document.querySelectorAll("tr, summary")) row.before("\n");
-  for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br"))
-    block.after("\n");
+  for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
   const main = document.querySelector("main, [role=main]");
+  // A rendered navigation bar alone isn't evidence of a successful page read.
+  if (scripted && document.body.textContent.trim().length < 200) {
+    const copy = document.body.cloneNode(true);
+    for (const link of copy.querySelectorAll("a,button")) link.remove();
+    const remaining = copy.textContent.trim();
+    focus.shell = !remaining || /^(?:loading[. …]*|please enable javascript.*)$/i.test(remaining);
+  }
   let target;
   try {
     if (fragment) target = document.getElementById(decodeURIComponent(fragment.slice(1)));
@@ -158,15 +182,19 @@ async function github(url, signal) {
 
 export async function readPage({ url: value, match, offset = 0 }, config, parent, cache) {
   const failed = [];
+  let partial;
   try {
     const url = new URL(value);
     const local = new URL(url);
     url.hash = "";
     const git = /^(www\.)?github\.com\.?$/i.test(url.hostname);
-    for (const id of config.read) {
+    const localOnly = url.search || /(^|\.)(github\.com|githubusercontent\.com)\.?$/i.test(url.hostname);
+    const order =
+      git && config.read.includes("gh") ? ["gh", ...config.read.filter((id) => id !== "gh")] : config.read;
+    for (const id of order) {
       parent?.throwIfAborted();
       if (id === "gh" && !git) continue;
-      if (git && id !== "http" && id !== "gh") continue;
+      if (localOnly && id !== "http" && id !== "gh") continue;
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
       let text;
@@ -178,6 +206,15 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
           text = typeof page === "string" ? page : await extract(page.html, local.hash, focus);
         }
         if (id === "gh") text = await github(url, signal);
+        if (id === "exa-mcp") {
+          const content = await mcpContent(
+            "https://mcp.exa.ai/mcp",
+            "web_fetch_exa",
+            { urls: [url.href], maxCharacters: 40000 },
+            signal,
+          );
+          text = content.map((item) => item.text).join("\n");
+        }
         if (id === "jina") text = await request("https://r.jina.ai/" + url.href, signal, null, {}, true);
         if (id === "keenable")
           text = (
@@ -194,7 +231,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
           .replace(/ *\r?\n[ \r\n]*/g, "\n");
         if (!text || /^just a moment\b/i.test(text)) throw Error();
       } catch (e) {
-        if (e instanceof Blocked) throw e;
+        if (e instanceof Blocked || e instanceof Denied) throw e;
         parent?.throwIfAborted();
         failed.push(id);
         continue;
@@ -203,8 +240,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         const literal = match.trim().toLowerCase();
         const lower = text.toLowerCase();
         // A request for fn() often points to a signature such as fn(arg).
-        const needle =
-          /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
+        const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
         const parts = [];
         let end = 0;
         for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
@@ -215,18 +251,21 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         text = parts.join("\n…\n") || "No match";
       }
       const next = offset + config.maxChars;
-      return (
+      const result =
         "[" +
         id +
         "] " +
         (id === "http" ? local.href : url.href) +
         "\n" +
         text.slice(offset, next) +
-        (text.length > next ? "\n… offset=" + next : "")
-      );
+        (text.length > next ? "\n… offset=" + next : "");
+      if (!focus.shell || focus.section) return result;
+      partial = result;
     }
-  } catch {
+    if (partial) return partial;
+  } catch (e) {
     parent?.throwIfAborted();
+    if (e instanceof Denied) throw Error("Access denied by site");
     throw Error("Invalid or non-public URL");
   }
   throw Error(failed.length ? "Read failed: " + failed.join(", ") : "No applicable reader in /scoped-search");

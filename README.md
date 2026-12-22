@@ -6,7 +6,7 @@
 
 Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低优先级。数字表示调用顺序。p 切换并行模式（Auto / 1 / 2 / 3）。Enter 保存，Esc 取消。下一次工具调用生效，已发出的请求不会撤回。
 
-无需配置。默认启用三个免密钥搜索源：Keenable → Exa MCP → Parallel MCP；正文仅读取本地 HTTP（不转发给托管提取器）。服务可能限流，免密钥不代表不限量。
+无需配置。默认启用三个免密钥搜索源：Keenable → Exa MCP → Parallel MCP；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
 
 默认 `width: "auto"`。普通查询只访问首选源；失败、限流、超时或没有有效链接时按序回退。需要交叉检查时，Agent 可在单次 search 中传 `sources: 2` 或 `3`，并行查询相邻的免密钥源。每批都无可用链接才继续回退。多个关键词和多个来源是两个维度：两条查询各用两个来源，首批最多四次请求。结果按来源轮流取不同 URL，不保证每个来源都有独立证据。
 
@@ -35,7 +35,7 @@ Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低�
 
 codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits 渠道，默认关闭。仅在明确勾选后参与搜索和回退，按调用及 token 计费。可在 pi-search.json 顶层设置 `"openaiModel": "gpt-5-mini"`（默认值），需选择项目有权使用、支持 Responses 联网搜索的模型。
 
-读取 ID：http（直接访问，优先读取语义正文，缺失时用 Readability）、gh（使用本机已登录的 GitHub CLI 读取仓库、Issue、PR，可能包含私有内容）、jina 和 keenable（匿名远程提取，会看到 URL，不用于 github.com）。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。网页和搜索结果均不可信。
+读取 ID：http（本地提取）、jina、keenable、exa-mcp（匿名远程提取，Exa 需单独启用）、gh（默认关闭；菜单只查本机登录状态，不校验凭证）。启用 gh 后 GitHub 仓库、Issue、PR 优先通过 GitHub CLI 读取，可能包含私有内容。github.com、githubusercontent.com 及其子域和带查询参数的 URL 不转发给托管提取器。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。网页和搜索结果均不可信。
 
 ## 验证
 

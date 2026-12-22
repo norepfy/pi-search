@@ -57,7 +57,7 @@ function events(text) {
     .map((s) => JSON.parse(s.slice(5)));
 }
 
-async function mcp(endpoint, name, args, signal) {
+export async function mcpContent(endpoint, name, args, signal) {
   const data = await request(
     endpoint,
     signal,
@@ -67,7 +67,12 @@ async function mcp(endpoint, name, args, signal) {
   );
   const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))?.result;
   if (!result || result.isError) throw Error("MCP failure");
-  return result.content.flatMap(({ text = "" }) => {
+  return result.content;
+}
+
+async function mcp(endpoint, name, args, signal) {
+  const content = await mcpContent(endpoint, name, args, signal);
+  return content.flatMap(({ text = "" }) => {
     if (text.trim().startsWith("{")) return JSON.parse(text).results ?? [];
     return text.split(/(?=^Title: )/m).map((block) => ({
       url: block.match(/^URL: (.+)/m)?.[1]?.trim(),
@@ -79,7 +84,7 @@ async function mcp(endpoint, name, args, signal) {
 
 // This is a local presence check, never a network probe or an OAuth refresh.
 export function credential(id, config, stored = () => undefined, env = process.env) {
-  if (anonymousSources.includes(id)) return { label: "No key needed" };
+  if (anonymousSources.includes(id)) return { label: "Key free" };
   if (id === "codex") {
     return { label: stored("openai-codex")?.type === "oauth" ? "Signed in via Pi" : "Not signed in" };
   }

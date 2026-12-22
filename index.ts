@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { join } from "node:path";
 import { catalogs, load, save } from "./src/settings.mjs";
 import { credential, search, searchCache } from "./src/search.mjs";
-import { readPage, pageCache } from "./src/page.mjs";
+import { githubStatus, readPage, pageCache } from "./src/page.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 const query = Type.String({ minLength: 1, maxLength: 600 });
@@ -59,6 +59,7 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       const config = load(path);
+      const gh = await githubStatus();
       const status = new Map(
         Object.keys(catalogs.search).map(
           (id) => [id, credential(id, config, readStoredCredential).label] as const,
@@ -112,7 +113,7 @@ export default function (pi: ExtensionAPI) {
                   (rank < 0 ? "[ ]" : "[" + (rank + 1) + "]") +
                   " " +
                   catalogs[kind][id] +
-                  (kind === "search" ? " · " + status.get(id) : "");
+                  (kind === "search" ? " · " + status.get(id) : id === "gh" ? " · " + gh : "");
                 return theme.fg(cursor === i ? "accent" : rank < 0 ? "dim" : "text", line);
               }),
               theme.fg("warning", "Enabled services may receive queries or URLs. Fees may apply."),

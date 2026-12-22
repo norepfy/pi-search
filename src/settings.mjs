@@ -15,7 +15,13 @@ export function load(path) {
   try {
     const raw = JSON.parse(json ?? "{}");
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw Error();
-    const config = { search: [...anonymousSources], read: ["http"], width: "auto", maxChars: 6000, ...raw };
+    const config = {
+      search: [...anonymousSources],
+      read: ["http", "jina", "keenable"],
+      width: "auto",
+      maxChars: 6000,
+      ...raw,
+    };
     for (const [kind, items] of Object.entries(catalogs)) {
       const ids = config[kind];
       if (

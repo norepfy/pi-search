@@ -14,7 +14,7 @@ test("local status follows credential precedence; anonymous routes ignore keys",
   assert.equal(credential("codex", {}, () => ({ type: "oauth" }), {}).label, "Signed in via Pi");
   assert.equal(credential("brave", {}, pi, {}).label, "Key missing");
   for (const id of ["keenable", "exa-mcp", "parallel-mcp"])
-    assert.deepEqual(credential(id, config, pi, env), { label: "No key needed" });
+    assert.deepEqual(credential(id, config, pi, env), { label: "Key free" });
 });
 
 test("Credits uses one official Responses request and never Codex auth", async (t) => {
