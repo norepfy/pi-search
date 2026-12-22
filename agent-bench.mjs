@@ -234,10 +234,11 @@ const research = [
     /github\.com\/pypa\/pip|pip\.pypa\.io/,
   ],
 ];
-const duel = process.env.SUITE === "duel";
+const focus = process.env.SUITE === "focus";
+const duel = process.env.SUITE === "duel" || focus;
 const comparison = process.env.SUITE === "comparison" || duel;
 const defaults = comparison && process.env.PROFILE === "keyless";
-const final = duel ? await import("./bench/duel.mjs")
+const final = focus ? await import("./bench/focus.mjs") : duel ? await import("./bench/duel.mjs")
   : comparison ? await import("./bench/comparison.mjs")
   : process.env.SUITE === "acceptance" ? await import("./bench/acceptance.mjs") : null;
 const researchMode = process.env.SUITE === "research" || !!final;
@@ -349,7 +350,19 @@ async function run(arm, task, round) {
     final ? 90000 : 60000,
   );
   const closed = new Promise((r) => child.once("close", r));
-  const stream = final ? final.rpc(child, prompts, row) : createInterface({ input: child.stdout });
+  // Parent-observed tool intervals. Merge parallel work; never record arguments.
+  const active = new Set();
+  let since;
+  if (focus) row.toolMs = 0;
+  function observe(event) {
+    if (event.type === "tool_execution_start") {
+      if (!active.size) since = Date.now();
+      active.add(event.toolCallId);
+    } else if (event.type === "tool_execution_end" && active.delete(event.toolCallId) && !active.size) {
+      row.toolMs += Date.now() - since;
+    }
+  }
+  const stream = final ? final.rpc(child, prompts, row, focus ? observe : undefined) : createInterface({ input: child.stdout });
   for await (const line of stream) {
     if (!line.startsWith("{")) continue;
     const { type, message: m } = JSON.parse(line);
@@ -396,6 +409,7 @@ async function run(arm, task, round) {
         name: m.toolName,
         error: m.isError,
         chars: text.length,
+        ...(focus && { turn: row.turns, atMs: Date.now() - started }),
         head: text.replaceAll(cwd, "<run>").slice(0, 140),
       });
     }
@@ -403,6 +417,7 @@ async function run(arm, task, round) {
   row.exit = await closed;
   clearTimeout(timer);
   row.ms = Date.now() - started;
+  if (focus && active.size) row.toolMs += started + row.ms - since;
   row.requests = readFileSync(join(cwd, "requests"), "utf8").length;
   if (final) row.answer = row.answers.join("\n");
   row.pass =

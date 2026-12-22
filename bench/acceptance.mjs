@@ -121,7 +121,7 @@ export const tasks = [
 ];
 export const normalize = (s) => s.replace(/[\s,*，\x60]/g, "").replaceAll("％", "%");
 
-export async function* rpc(child, prompts, row) {
+export async function* rpc(child, prompts, row, observe) {
   let part = 0,
     buffer = "";
   const send = () => child.stdin.write(JSON.stringify({ type: "prompt", message: prompts[part] }) + "\n");
@@ -135,6 +135,7 @@ export async function* rpc(child, prompts, row) {
       buffer = buffer.slice(i + 1);
       if (!line.startsWith("{")) continue;
       const event = JSON.parse(line);
+      observe?.(event);
       if (event.type === "response" && !event.success) {
         row.stop = "rpc";
         child.stdin.end();
