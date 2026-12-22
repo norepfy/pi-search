@@ -133,7 +133,7 @@ function anchoredText(target) {
 function embeddedArticle(scripts) {
   for (const script of scripts) {
     const raw = script.textContent;
-    if (!raw || raw.length > 250000) continue;
+    if (script.hasAttribute("src") || !raw || raw.length > 250000) continue;
     try {
       if (script.getAttribute("type") === "application/ld+json") {
         const data = JSON.parse(raw);
@@ -171,10 +171,9 @@ function embeddedArticle(scripts) {
 export async function extract(text, fragment = "", focus = {}) {
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
-  const scripts = document.querySelectorAll("script:not([src])");
-  const scripted = !!document.querySelector("script");
-  for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
-    node.remove();
+  for (const node of document.querySelectorAll("style,template,nav,footer,noscript,[hidden]")) node.remove();
+  const scripts = document.querySelectorAll("script");
+  for (const script of scripts) script.remove();
   // textContent omits cell and block boundaries when HTML is minified.
   for (const cell of document.querySelectorAll("th + th, td + td, th + td, td + th")) cell.before(" ");
   // Optional closing tags can leave adjacent rows nested in the parser.
@@ -182,7 +181,7 @@ export async function extract(text, fragment = "", focus = {}) {
   for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
   const main = document.querySelector("main, [role=main]");
   // A rendered navigation bar alone isn't evidence of a successful page read.
-  if (scripted && document.body.textContent.trim().length < 200) {
+  if (scripts.length && document.body.textContent.trim().length < 200) {
     const copy = document.body.cloneNode(true);
     for (const link of copy.querySelectorAll("a,button")) link.remove();
     const remaining = copy.textContent.trim();

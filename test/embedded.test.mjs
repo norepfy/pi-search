@@ -26,6 +26,8 @@ test("published article metadata on a shell is labelled, visible prose wins", as
   assert.match(text, /embedded data/);
   assert.match(text, /Important news\nMia\nAn archived story/);
   assert.doesNotMatch(text, /SECRET/);
+  assert.doesNotMatch(await read("<template>" + script + "</template>"), /archived|embedded data/);
+  assert.doesNotMatch(await read(script.replace("<script ", "<script hidden ")), /archived|embedded data/);
   assert.doesNotMatch(await read(script, "Current story"), /archived|embedded data/);
 });
 
