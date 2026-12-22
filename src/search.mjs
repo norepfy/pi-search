@@ -252,15 +252,28 @@ const clean = (s, n) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, n);
+// Han text has no word spaces and costs more tokens per character.
+let segmenter;
+function queryTerms(q) {
+  const terms = q.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [];
+  const words = new Set();
+  for (const term of terms) {
+    if (/\p{Script=Han}/u.test(term)) {
+      segmenter ??= new Intl.Segmenter("zh", { granularity: "word" });
+      for (const part of segmenter.segment(term))
+        if (part.isWordLike && part.segment.length >= 2) words.add(part.segment);
+    } else if (term.length >= 3 || (term.length === 2 && /\d/.test(term))) words.add(term);
+  }
+  return [...words];
+}
+
 // A search hit often starts in the previous API's changelog. Prefer the
 // matching section and keep the source order of selected evidence.
 function excerpt(raw, query, limit) {
   let text = raw.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1");
   text = text.replace(/^\s*\|[-: |]+\|\s*$/gm, "");
   const q = query.replace(/\bsite:\S+/gi, "").toLowerCase();
-  const terms = [...new Set(q.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [])].filter(
-    (t) => t.length >= 3,
-  );
+  const terms = queryTerms(q);
   const symbols = terms.filter((t) => /[._-]/.test(t));
   const sections = text.split(/(?=^#{1,6}\s)/m);
   const focused = sections.find(
@@ -269,32 +282,43 @@ function excerpt(raw, query, limit) {
   if (focused) text = focused;
   text = text.replace(/^#{1,6}[ \t]+/gm, "").replace(/^\||\|$/gm, "");
   const plain = clean(text, 4096);
+  if ((plain.match(/\p{Script=Han}/gu)?.length ?? 0) > plain.length / 3) limit = Math.ceil(limit / 2);
   if (plain.length <= limit) return plain;
   const lines = text
     .replace(/^`{3,}[\w-]*[ \t]*$/gm, "")
-    .split(/\n+|(?<=[.!?。！？])\s+/u)
+    .split(/\n+|(?<=[。！？])\s*|(?<=[.!?])\s+/u)
     .map((s) => s.trim())
     .filter(Boolean);
+  let header;
   const ranked = lines
     .map((line, i) => {
       const lower = line.toLowerCase();
       const score = terms.reduce((n, t) => n + (lower.includes(t) ? (symbols.includes(t) ? 6 : 1) : 0), 0);
-      return { i, line, score };
+      // Keep numeric rows ahead of surrounding navigation and prose.
+      if (!line.includes("|")) header = undefined;
+      else header ??= i;
+      const row = header !== undefined && /\d/.test(line);
+      return { i, header, score: score && row ? score + 2 : score };
     })
     .sort((a, b) => b.score - a.score);
   if (!ranked[0]?.score || lines.length === 1) return clip(plain, Math.min(limit, 330));
   const chosen = new Set();
   let left = limit;
-  for (const { line, i } of ranked) {
-    if (line.length > left && chosen.size) continue;
+  for (const { header, i } of ranked) {
+    if (chosen.has(i)) continue;
+    const needsHeader = header !== undefined && header !== i && !chosen.has(header);
+    const cost = lines[i].length + (needsHeader ? lines[header].length + 3 : 0);
+    if (cost > left && chosen.size) continue;
+    if (needsHeader) chosen.add(header);
     chosen.add(i);
-    left -= line.length + 3;
+    left -= cost + 3;
     if (left <= 0) break;
   }
   let previous = -1,
     result = "";
   for (const i of [...chosen].sort((a, b) => a - b)) {
-    result += (i > previous + 1 ? " … " : result ? " " : "") + lines[i];
+    const separator = lines[i].includes("|") ? " ; " : " ";
+    result += (i > previous + 1 ? " … " : result ? separator : "") + lines[i];
     previous = i;
   }
   return clip(result.trim() + (previous < lines.length - 1 ? "…" : ""), limit);
@@ -352,8 +376,11 @@ function sourceBatches({ search, width }, sources) {
   const requested = [2, 3].includes(sources) ? sources : 1;
   for (const id of search) {
     const last = batches.at(-1);
-    if (last && last.length < (width === "auto" ? requested : width) &&
-        (width !== "auto" || (anonymousSources.includes(id) && anonymousSources.includes(last[0]))))
+    if (
+      last &&
+      last.length < (width === "auto" ? requested : width) &&
+      (width !== "auto" || (anonymousSources.includes(id) && anonymousSources.includes(last[0])))
+    )
       last.push(id);
     else batches.push([id]);
   }
