@@ -92,8 +92,8 @@ export default function (pi: ExtensionAPI) {
           },
           render(width: number) {
             const active: string[] = config[kind];
-            const page = kind === "search" ? "[搜索]   读取" : " 搜索   [读取]";
-            const mode = kind === "search" ? "每批 " + config.width + " 个源" : "按序回退";
+            const page = kind === "search" ? "[Search]   Read" : " Search   [Read]";
+            const mode = kind === "search" ? "Parallel: " + config.width : "Try in order";
             return [
               theme.fg("accent", "Pi Search   " + page + "   " + mode),
               ...ids().map((id, i) => {
@@ -106,16 +106,17 @@ export default function (pi: ExtensionAPI) {
                   (kind === "search" ? " · " + status.get(id) : "");
                 return theme.fg(cursor === i ? "accent" : rank < 0 ? "dim" : "text", line);
               }),
-              theme.fg("warning", "仅显示本地配置，未验证有效性。启用后允许发送查询或网址，API 可能计费。"),
-              "Tab 切页  ↑↓ 选择  空格 开关  +/- 优先级",
-              "p 搜索并行数  Enter 保存  Esc 取消",
+              theme.fg("warning", "Enabled services may receive queries or URLs. Fees may apply."),
+              "Tab Switch   ↑↓ Move   Space Toggle   +/- Priority",
+              (kind === "search" ? "p Parallel   " : "") + "Enter Save   Esc Cancel",
+              ...(kind === "search" ? [theme.fg("dim", "Keys are not verified.")] : []),
             ].map((line) => truncateToWidth(line, width));
           },
         };
       });
       if (apply) {
         save(path, config);
-        ctx.ui.notify("已保存：" + path, "info");
+        ctx.ui.notify("Saved: " + path, "info");
       }
     },
   });

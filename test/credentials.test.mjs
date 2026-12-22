@@ -10,11 +10,11 @@ test("local status follows credential precedence; anonymous routes ignore keys",
   assert.equal(credential("exa-lite", {}, pi, env).key, "env-secret");
   assert.equal(credential("openai", {}, pi, {}).key, "stored-secret");
   assert.equal(credential("openai", {}, () => ({ type: "oauth" }), {}).key, undefined);
-  assert.equal(credential("codex", {}, pi, env).label, "未登录");
-  assert.equal(credential("codex", {}, () => ({ type: "oauth" }), {}).label, "已登录 · Pi");
-  assert.equal(credential("brave", {}, pi, {}).label, "未配置 Key");
+  assert.equal(credential("codex", {}, pi, env).label, "Not signed in");
+  assert.equal(credential("codex", {}, () => ({ type: "oauth" }), {}).label, "Signed in via Pi");
+  assert.equal(credential("brave", {}, pi, {}).label, "Key missing");
   for (const id of ["keenable", "exa-mcp", "parallel-mcp"])
-    assert.deepEqual(credential(id, config, pi, env), { label: "免 Key" });
+    assert.deepEqual(credential(id, config, pi, env), { label: "No key needed" });
 });
 
 test("Credits uses one official Responses request and never Codex auth", async (t) => {

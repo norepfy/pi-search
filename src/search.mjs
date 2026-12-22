@@ -2,12 +2,12 @@ export const searches = {
   keenable: "Keenable · anonymous",
   "exa-mcp": "Exa MCP",
   "parallel-mcp": "Parallel MCP",
-  "keenable-api": "Keenable · API key",
-  "exa-lite": "Exa Lite · API key",
-  perplexity: "Perplexity Fast · API key",
-  parallel: "Parallel Fast · API key",
-  brave: "Brave LLM Context · API key",
-  deepseek: "DeepSeek · API key",
+  "keenable-api": "Keenable API",
+  "exa-lite": "Exa Lite",
+  perplexity: "Perplexity Fast",
+  parallel: "Parallel Fast",
+  brave: "Brave LLM Context",
+  deepseek: "DeepSeek",
   codex: "OpenAI · Codex subscription",
   openai: "OpenAI API · Credits",
 };
@@ -69,23 +69,23 @@ async function mcp(endpoint, name, args, signal) {
 
 // This is a local presence check, never a network probe or an OAuth refresh.
 export function credential(id, config, stored = () => undefined, env = process.env) {
-  if (["keenable", "exa-mcp", "parallel-mcp"].includes(id)) return { label: "免 Key" };
+  if (["keenable", "exa-mcp", "parallel-mcp"].includes(id)) return { label: "No key needed" };
   if (id === "codex") {
-    return { label: stored("openai-codex")?.type === "oauth" ? "已登录 · Pi" : "未登录" };
+    return { label: stored("openai-codex")?.type === "oauth" ? "Signed in via Pi" : "Not signed in" };
   }
   const provider = id.split("-")[0];
   const valid = (key) => typeof key === "string" && key.trim() && !key.startsWith("$");
   const explicit = config.apiKeys?.[provider];
-  if (valid(explicit)) return { label: "已配置 · JSON", key: explicit.trim() };
+  if (valid(explicit)) return { label: "Key set in JSON", key: explicit.trim() };
   const fromEnv = env[provider.toUpperCase() + "_API_KEY"];
-  if (valid(fromEnv)) return { label: "已配置 · 环境变量", key: fromEnv.trim() };
+  if (valid(fromEnv)) return { label: "Key set in env", key: fromEnv.trim() };
   if (provider === "openai" || provider === "deepseek") {
     const pi = stored(provider);
     if (pi?.type === "api_key" && valid(pi.key) && !pi.key.startsWith("!")) {
-      return { label: "已配置 · Pi", key: pi.key.trim() };
+      return { label: "Key set in Pi", key: pi.key.trim() };
     }
   }
-  return { label: "未配置 Key" };
+  return { label: "Key missing" };
 }
 
 // Only use Pi's Codex subscription. Never substitute an OpenAI API key.
