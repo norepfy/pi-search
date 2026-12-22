@@ -21,6 +21,19 @@ test("keep signed grouped decimals and dates whole around literal and PDF window
   }
 });
 
+test("following the suggested offset reconstructs values across every interior cut", async () => {
+  for (const value of ["25", "−12,345.67%", "(23,004)", "2027-06-01", "+3.5%", "1.5万元",
+    "$95.00", "5-1/4%", "22:50:00", "1,000,000.55"]) {
+    for (let i = 1; i < value.length; i++) {
+      const prefix = "=".repeat(500 - i);
+      const body = prefix + value + " end";
+      const first = await page(body, {}, 500);
+      assert.ok(first.endsWith(prefix + "\n… offset=" + prefix.length));
+      assert.ok((await page(body, { offset: prefix.length }, 500)).endsWith(value + " end"));
+    }
+  }
+});
+
 test("search title and raw snippet caps do not manufacture smaller amounts", async () => {
   const row = {
     url: "https://example.org/fees",
