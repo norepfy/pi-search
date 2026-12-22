@@ -19,7 +19,7 @@ Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低�
 }
 ```
 
-此例同时向前两个源搜索，均无可用结果时才调用第三个。width 为 1 则按序回退。一次 search 可并行提交 1–4 个查询，limit 为每个查询合并后的条数（默认 3，可指定 1–10），maxChars 为合计输出预算（500–30000）。read_page 按序尝试，可用 match（字面关键词）和 offset（字符偏移）定位。优先使用文档的章节锚点。普通 HTTP 正文在本会话内最多暂存 8 条、每条不超过 50 万字符和 60 秒，翻页或换关键词可复用。GitHub、远端提取、失败结果和明确禁止缓存的响应不缓存。
+此例同时向前两个源搜索，均无可用结果时才调用第三个。width 为 1 则按序回退。一次 search 可并行提交 1–4 个查询，limit 为每个查询合并后的条数（单查询默认 3，批量每条默认 5，可指定 1–10），maxChars 为合计输出预算（500–30000）。read_page 按序尝试，优先按 URL 的 #锚点读取章节；match 可定位唯一的 API 定义，否则按字面关键词找上下文。offset 为字符偏移。普通 HTTP 正文在本会话内最多暂存 8 条、每条不超过 50 万字符和 60 秒，翻页或换关键词可复用。GitHub、远端提取、失败结果和明确禁止缓存的响应不缓存。
 
 搜索 ID：keenable、exa-mcp、parallel-mcp、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex。密钥来自显式 apiKeys（键为小写服务商名，如 exa，值为密钥本身）或标准环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY。推荐环境变量。DeepSeek 还可尝试 Pi 同名认证。codex 仅尝试 Pi 的 openai-codex 订阅，不回退到 OpenAI API。
 

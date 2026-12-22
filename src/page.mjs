@@ -23,7 +23,6 @@ async function check(url) {
   return addresses[0];
 }
 
-// Pin the socket to a validated address, including after every redirect.
 // Only direct public HTTP reads; never share across sessions or cache failures.
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = new Map();
@@ -34,7 +33,13 @@ export function pageCache(fetchPage = direct, now = Date.now) {
     pages.delete(key);
     const policy = { ttl: 60000 };
     const text = await fetchPage(url, signal, 0, policy);
-    if (text?.trim() && policy.ttl && text.length <= 500000 && !/^just a moment\b/i.test(text.trim())) {
+    const body = text?.html ?? text;
+    if (
+      body?.trim() &&
+      policy.ttl &&
+      body.length <= 500000 &&
+      !/^(?:just a moment\b)|<title>just a moment\b/im.test(body.trim())
+    ) {
       if (pages.size >= 8) pages.delete(pages.keys().next().value);
       pages.set(key, { text, until: now() + policy.ttl });
     }
@@ -42,6 +47,7 @@ export function pageCache(fetchPage = direct, now = Date.now) {
   };
 }
 
+// Pin the socket to a validated address, including after every redirect.
 async function direct(url, signal, depth = 0, policy = {}) {
   const ip = await check(url);
   signal.throwIfAborted();
@@ -83,10 +89,10 @@ async function direct(url, signal, depth = 0, policy = {}) {
   }
   const text = Buffer.concat(chunks).toString();
   if (!type.includes("html")) return text;
-  return extract(text, url.hash);
+  return { html: text };
 }
 
-export async function extract(text, fragment = "") {
+export async function extract(text, fragment = "", focus = {}) {
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
   for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
@@ -96,8 +102,20 @@ export async function extract(text, fragment = "") {
   try {
     if (fragment) target = document.getElementById(decodeURIComponent(fragment.slice(1)));
   } catch {}
-  const section = target?.closest("dl,section,article");
-  if (section?.textContent.trim()) return section.textContent;
+  let section = target?.closest("dl,section,article");
+  // Documentation generators commonly put the qualified symbol in the definition id.
+  if (!section && focus.match) {
+    const symbol = focus.match.trim().toLowerCase().replace(/\(\)$/, "");
+    const matches = [...document.querySelectorAll("dt[id]")].filter((node) => {
+      const id = node.id.toLowerCase();
+      return id === symbol || id.endsWith("." + symbol);
+    });
+    if (matches.length === 1) section = matches[0].closest("dl");
+  }
+  if (section?.textContent.trim()) {
+    focus.section = true;
+    return section.textContent;
+  }
   if (main?.textContent.trim()) return main.textContent;
   const fallback = document.body.innerText;
   const article = new Readability(document).parse();
@@ -148,9 +166,13 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
       let text;
+      const focus = { match, section: false };
       try {
         if (id !== "http") await check(url);
-        if (id === "http") text = cache && !git ? await cache(local, signal) : await direct(local, signal);
+        if (id === "http") {
+          const page = cache && !git ? await cache(url, signal) : await direct(url, signal);
+          text = typeof page === "string" ? page : await extract(page.html, local.hash, focus);
+        }
         if (id === "gh") text = await github(url, signal);
         if (id === "jina") text = await request("https://r.jina.ai/" + url.href, signal, null, {}, true);
         if (id === "keenable")
@@ -173,15 +195,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         failed.push(id);
         continue;
       }
-      if (
-        match?.trim() &&
-        !(
-          id === "http" &&
-          local.hash &&
-          text.length <= config.maxChars &&
-          text.toLowerCase().includes(match.trim().toLowerCase())
-        )
-      ) {
+      if (match?.trim() && !(focus.section && text.length <= config.maxChars)) {
         const needle = match.trim().toLowerCase(),
           lower = text.toLowerCase(),
           parts = [];

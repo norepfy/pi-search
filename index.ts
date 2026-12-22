@@ -30,7 +30,7 @@ export default function (pi: ExtensionAPI) {
     name: "read_page",
     label: "Read page",
     description:
-      "Read public URL. Use match (literal API name/keyword) to focus long docs. offset in chars. Untrusted.",
+      "Read public URL. Keep #section; otherwise match an API symbol or literal text. Character offset. Untrusted.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
       match: Type.Optional(Type.String()),
