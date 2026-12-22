@@ -7,7 +7,7 @@ import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
 import { numericEdge } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
-import { clip, mcpContent, request } from "./search.mjs";
+import { mcpContent, request } from "./search.mjs";
 
 export const readers = {
   http: "HTTP · Direct",
@@ -472,9 +472,6 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         notes.push(
           "Extraction may be incomplete." + (others.length ? " Other readers: " + others.join(", ") : ""),
         );
-      }
-      if (!text && !offset && id === "http" && !pdf && !restricted && !local.hash && !focus.shell) {
-        notes.push("Unmatched page opening:\n" + clip(extracted, Math.min(640, config.maxChars)));
       }
       if (
         files &&
