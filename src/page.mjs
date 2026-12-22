@@ -128,9 +128,50 @@ function anchoredText(target) {
   return target.closest("dl,section,article")?.textContent;
 }
 
+// On a script-only shell, try public article metadata or repeated attributed
+// records. Parse strict JSON only; never run code or expose the full page state.
+function embeddedArticle(scripts) {
+  for (const script of scripts) {
+    const raw = script.textContent;
+    if (!raw || raw.length > 250000) continue;
+    try {
+      if (script.getAttribute("type") === "application/ld+json") {
+        const data = JSON.parse(raw);
+        for (const item of [data["@graph"] ?? data].flat()) {
+          if (typeof item?.articleBody === "string" && item.articleBody.trim())
+            return [item.headline, item.author?.name, item.articleBody]
+              .filter((s) => typeof s === "string")
+              .join("\n");
+        }
+      }
+      let list = raw;
+      if (script.getAttribute("type") !== "application/json") {
+        const start = raw.match(/(?:^|\n)[ \t]*(?:const|let|var)\s+[\w$]+\s*=\s*(?=\[\s*\{)/);
+        if (!start) continue;
+        list = raw.slice(start.index + start[0].length);
+        const end = list.search(/\]\s*;/);
+        if (end < 0) continue;
+        list = list.slice(0, end + 1);
+      }
+      const rows = JSON.parse(list);
+      if (!Array.isArray(rows) || rows.length < 2) continue;
+      const records = rows.map((row) => {
+        const body = row?.articleBody ?? row?.text;
+        const name = row?.author?.name ?? row?.author;
+        if (typeof body === "string" && body.trim() && typeof name === "string" && name.trim())
+          return body + " — " + name;
+      });
+      if (records.every(Boolean)) return records.join("\n");
+    } catch {
+      // Non-JSON scripts are not a reason to stop the configured reader chain.
+    }
+  }
+}
+
 export async function extract(text, fragment = "", focus = {}) {
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
+  const scripts = document.querySelectorAll("script:not([src])");
   const scripted = !!document.querySelector("script");
   for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
     node.remove();
@@ -146,6 +187,14 @@ export async function extract(text, fragment = "", focus = {}) {
     for (const link of copy.querySelectorAll("a,button")) link.remove();
     const remaining = copy.textContent.trim();
     focus.shell = !remaining || /^(?:loading[. …]*|please enable javascript.*)$/i.test(remaining);
+    if (focus.shell) {
+      const embedded = embeddedArticle(scripts);
+      if (embedded) {
+        focus.shell = false;
+        focus.embedded = true;
+        return embedded;
+      }
+    }
   }
   let target;
   try {
@@ -280,6 +329,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
       const result =
         "[" +
         id +
+        (focus.embedded ? " · embedded data" : "") +
         "] " +
         (id === "http" ? local.href : url.href) +
         "\n" +
