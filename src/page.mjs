@@ -255,7 +255,7 @@ async function github(url, signal) {
 
 export async function readPage({ url: value, match, offset = 0 }, config, parent, cache) {
   const failed = [];
-  let partial, warning;
+  let partial, missing;
   try {
     const url = new URL(value);
     const local = new URL(url);
@@ -305,7 +305,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         if (!text || /^just a moment\b/i.test(text)) throw Error();
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
-        if (e instanceof Missing) warning = e.message + " from site; fallback may be stale. Verify another URL.";
+        if (e instanceof Missing) missing = e.message + " from site.";
         parent?.throwIfAborted();
         failed.push(id);
         continue;
@@ -332,7 +332,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         "] " +
         (id === "http" ? local.href : url.href) +
         "\n" +
-        (warning ? warning + "\n" : "") +
+        (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
         text.slice(offset, next) +
         (text.length > next ? "\n… offset=" + next : "");
       if (!focus.shell || focus.section) return result;
@@ -345,6 +345,6 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
     if (e instanceof Unresolved) throw Error("URL host did not resolve. Verify another URL before citing.");
     throw Error("Invalid or non-public URL");
   }
-  if (warning) throw Error(warning);
+  if (missing) throw Error(missing + " Verify another URL before citing.");
   throw Error(failed.length ? "Read failed: " + failed.join(", ") : "No applicable reader in /scoped-search");
 }

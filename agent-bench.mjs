@@ -175,10 +175,70 @@ const reading = [
     /typescriptlang\.org|devblogs\.microsoft\.com/,
   ],
 ];
-const readers = process.env.SUITE === "reading";
+const research = [
+  [
+    "holiday",
+    "查中国政府网原文，2025年起全体公民法定假日新增几天，分给哪些节日？另核实2026年中秋节具体放假日期和天数。两份通知均给链接。",
+    /2\s*天|两天/,
+    /春节/,
+    /劳动节|五一/,
+    /9\s*(?:月|[-./])\s*25/,
+    /27/,
+    /3\s*天|三天/,
+    /gov\.cn[\s\S]+gov\.cn/,
+  ],
+  [
+    "pricing",
+    "从 Cloudflare 和 Backblaze 官方定价页比较：R2 Standard 每百万次 Class A 和 B 的美元单价是多少？B2 普通云存储免费出站流量是月平均存储量的几倍，超出部分每GB多少钱？分别给官方链接。",
+    /4\.5/,
+    /0\.36/,
+    /3\s*(?:倍|x|×)|三倍/i,
+    /0\.01/,
+    /cloudflare\.com/,
+    /backblaze\.com/,
+  ],
+  [
+    "subsidy",
+    "查中国政府网：2025年国家育儿补贴制度从哪一天起算？国家基础标准每孩每年多少元、到几周岁？2025年以前出生且未达年龄上限的怎么算？附官方链接。",
+    /2025\s*[-年/.]\s*0?1\s*[-月/.]\s*0?1/,
+    /3,?600/,
+    /3\s*周岁|三周岁/,
+    /按月|月数|月龄|每月|按.*月.*折算/,
+    /gov\.cn/,
+  ],
+  [
+    "held-census",
+    "请从国家统计局《2024年国民经济和社会发展统计公报》核对全年出生、死亡人口，算出两者相差多少万人，并说明年末全国人口比上一年增还是减。附公报原文链接。",
+    /954/,
+    /10,?93|1,093/,
+    /139/,
+    /减|降|少/,
+    /stats\.gov\.cn/,
+  ],
+  [
+    "held-space",
+    "Independently verify the James Webb Space Telescope launch date and launch vehicle using both NASA and ESA. Include one original link from each agency.",
+    /2021/,
+    /Dec(?:ember)?\.?\s*25|25\s*Dec|12月25|12-25/i,
+    /Ariane[\s-]*5|阿丽亚娜\s*5/i,
+    /nasa\.gov/,
+    /esa\.int/,
+  ],
+  [
+    "held-license",
+    "选型核查：分别从 uv 和 pip 的上游项目确认许可证。uv 是二选一还是两个都必须遵守？pip 是什么许可证？各附一条上游链接。",
+    /MIT/,
+    /Apache/i,
+    /二选一|任选|任一|选择其一|任择|either|choose/i,
+    /github\.com\/astral-sh\/uv|docs\.astral\.sh\/uv/,
+    /github\.com\/pypa\/pip|pip\.pypa\.io/,
+  ],
+];
+const researchMode = process.env.SUITE === "research";
+const readers = process.env.SUITE === "reading" || researchMode;
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
-if (readers) entries.lite6k = entries.lite;
+if (readers && !researchMode) entries.lite6k = entries.lite;
 if (process.env.SKIP_ACCESS) delete entries.access;
 if (process.env.BASELINE) entries.previous = resolve(process.env.BASELINE);
 const home = homedir();
@@ -305,13 +365,15 @@ try {
       .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
   );
   for (let r = 1; r <= +rounds; r++)
-    for (const task of (readers
-      ? reading
-      : process.env.SUITE === "evidence"
-        ? evidence
-        : process.env.SUITE === "holdout"
-          ? holdout
-          : tasks
+    for (const task of (researchMode
+      ? research
+      : readers
+        ? reading
+        : process.env.SUITE === "evidence"
+          ? evidence
+          : process.env.SUITE === "holdout"
+            ? holdout
+            : tasks
     ).slice(0, +count)) {
       if (process.env.TASK && task[0] !== process.env.TASK) continue;
       await Promise.all(
