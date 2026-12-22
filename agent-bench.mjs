@@ -234,9 +234,11 @@ const research = [
     /github\.com\/pypa\/pip|pip\.pypa\.io/,
   ],
 ];
-const comparison = process.env.SUITE === "comparison";
+const duel = process.env.SUITE === "duel";
+const comparison = process.env.SUITE === "comparison" || duel;
 const defaults = comparison && process.env.PROFILE === "keyless";
-const final = comparison ? await import("./bench/comparison.mjs")
+const final = duel ? await import("./bench/duel.mjs")
+  : comparison ? await import("./bench/comparison.mjs")
   : process.env.SUITE === "acceptance" ? await import("./bench/acceptance.mjs") : null;
 const researchMode = process.env.SUITE === "research" || !!final;
 const readers = process.env.SUITE === "reading" || researchMode;
@@ -332,6 +334,7 @@ async function run(arm, task, round) {
   const reads = new Set();
   if (comparison) row.profile = defaults ? "keyless" : "shared";
   if (target) row.fetched = false;
+  if (duel) row.selections = [];
   if (final) {
     row.answers = [];
     row.evidence = [];
@@ -357,8 +360,13 @@ async function run(arm, task, round) {
         .map((p) => p.text)
         .join(" ") ?? "";
     if (m.role === "assistant") {
-      if (target) {
+      if (target || duel) {
         for (const call of m.content ?? []) {
+          if (duel && call.name === "read_page") {
+            const m = call.arguments?.match;
+            row.selections.push(Array.isArray(m) ? m.length : m ? 1 : 0);
+          }
+          if (!target) continue;
           if (!["read_page", "web_fetch", "fetch_content"].includes(call.name)) continue;
           const args = call.arguments ?? {};
           if ([args.url, ...[args.urls ?? []].flat()].some(u => u?.split?.("#")[0] === target))
@@ -436,6 +444,7 @@ try {
               : tasks
     ).slice(0, +count)) {
       if (process.env.TASK && task[0] !== process.env.TASK) continue;
+      if (duel && process.env.SHARD && String(1 + final.tasks.indexOf(task) % 2) !== process.env.SHARD) continue;
       await Promise.all(
         Object.keys(entries)
           .filter((a) => !process.env.ARM || a === process.env.ARM)
