@@ -252,25 +252,29 @@ const clean = (s, n) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, n);
-
-// Overlapping Han pairs match continuous prose and unfamiliar names. Split
-// them out first so adjacent API names and version numbers remain intact.
-function queryTerms(query) {
-  const q = query.replace(/\bsite:\S+/gi, "").toLowerCase();
+// Han text has no word spaces and costs more tokens per character.
+let segmenter;
+function queryTerms(q) {
+  const terms = q.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [];
   const words = new Set();
-  for (const pair of q.matchAll(/(?=(\p{Script=Han}{2}))/gu)) words.add(pair[1]);
-  const rest = q.replace(/\p{Script=Han}+/gu, " ");
-  for (const word of rest.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [])
-    if (word.length >= 3 || (word.length === 2 && /\d/.test(word))) words.add(word);
-  const terms = [...words];
-  return { terms, symbols: terms.filter((t) => /[._-]/.test(t)) };
+  for (const term of terms) {
+    if (/\p{Script=Han}/u.test(term)) {
+      segmenter ??= new Intl.Segmenter("zh", { granularity: "word" });
+      for (const part of segmenter.segment(term))
+        if (part.isWordLike && part.segment.length >= 2) words.add(part.segment);
+    } else if (term.length >= 3 || (term.length === 2 && /\d/.test(term))) words.add(term);
+  }
+  return [...words];
 }
 
 // A search hit often starts in the previous API's changelog. Prefer the
 // matching section and keep the source order of selected evidence.
-function excerpt(raw, { terms, symbols }, limit) {
+function excerpt(raw, query, limit) {
   let text = raw.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1");
   text = text.replace(/^\s*\|[-: |]+\|\s*$/gm, "");
+  const q = query.replace(/\bsite:\S+/gi, "").toLowerCase();
+  const terms = queryTerms(q);
+  const symbols = terms.filter((t) => /[._-]/.test(t));
   const sections = text.split(/(?=^#{1,6}\s)/m);
   const focused = sections.find(
     (s) => s.startsWith("#") && symbols.some((t) => s.split("\n", 1)[0].toLowerCase().includes(t)),
@@ -280,14 +284,9 @@ function excerpt(raw, { terms, symbols }, limit) {
   const plain = clean(text, 4096);
   if ((plain.match(/\p{Script=Han}/gu)?.length ?? 0) > plain.length / 3) limit = Math.ceil(limit / 2);
   if (plain.length <= limit) return plain;
-  // Keep a short paragraph intact: a qualifier, date or exception in its
-  // second sentence may refer only to the subject in the first.
   const lines = text
     .replace(/^`{3,}[\w-]*[ \t]*$/gm, "")
-    .split(/\n+|(?<=[。！？])\s*(?=\*\*)/)
-    .flatMap((line) =>
-      line.length <= limit / 2 && /[。！？]/u.test(line) ? [line] : line.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/u),
-    )
+    .split(/\n+|(?<=[。！？])\s*|(?<=[.!?])\s+/u)
     .map((s) => s.trim())
     .filter(Boolean);
   let header;
@@ -432,7 +431,6 @@ export async function search(params, config, ctx, signal, run = lookup) {
             return [];
           }),
         );
-        const terms = queryTerms(q);
         const excerpts = new Set();
         const seen = new Set(),
           lines = [];
@@ -442,7 +440,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
             const r = group.find((hit) => !seen.has(hit.url));
             if (!r) continue;
             seen.add(r.url);
-            const snippet = excerpt(r.snippet, terms, lines.length ? 230 : 560);
+            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 560);
             const repeat = excerpts.has(snippet) || snippet === r.title;
             excerpts.add(snippet);
             lines.push(`[${r.id}] ${r.title}\n${r.url}` + (snippet && !repeat ? "\n" + snippet : ""));
