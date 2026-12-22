@@ -494,7 +494,7 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         (id === "http" ? local.href : url.href) +
         "\n" +
         (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
-        (text ? (view?.continued ?? "") + text.slice(start, next) : "No match in extracted text.") +
+        (text ? (view?.continued(start) ?? "") + text.slice(start, next) : "No match in extracted text.") +
         (notes.length ? "\n" + notes.join("\n") : "");
       if (!focus.shell || focus.section) return result;
       partial = result;

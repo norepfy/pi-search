@@ -21,6 +21,12 @@ test("keep signed grouped decimals and dates whole around literal and PDF window
   }
 });
 
+test("an offset inside a multi-digit physical page label restores it exactly once", async () => {
+  const pdf = "\f".repeat(11) + "Report";
+  const actual = await page({ pdf }, { offset: "[PDF p. 1".length });
+  assert.ok(actual.endsWith("[PDF p. 12]\nReport"));
+});
+
 test("the advertised continuation starts at the number and loses no text", async () => {
   const prefix = "x".repeat(496) + " ";
   const amount = "-12,345.60%";

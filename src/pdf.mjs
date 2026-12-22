@@ -46,13 +46,14 @@ export function pdfView(pdf, fragment, select, offset) {
   const pages = pdf.replace(/\f$/, "").split("\f");
   const target = /^#page=(\d+)$/i.exec(fragment);
   let text = "",
-    continued = "";
+    continued = () => "";
   const repeats = [];
   function append(label, part) {
     if (text) text += "\n";
     // If the slice starts inside the label, only restore the missing prefix.
-    const within = offset - text.length;
-    if (within > 0 && within < label.length + part.length) continued = label.slice(0, within);
+    const base = text.length;
+    if (base < offset && offset < base + label.length + part.length)
+      continued = (start) => label.slice(0, start - base);
     text += label + part;
   }
   for (const [i, page] of pages.entries()) {
