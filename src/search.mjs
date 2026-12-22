@@ -16,7 +16,7 @@ export const searches = {
   openai: "OpenAI API · Credits",
 };
 
-export async function request(url, signal, body, headers = {}, raw = false) {
+export async function request(url, signal, body, headers = {}, raw = false, policy) {
   const r = await fetch(url, {
     signal,
     redirect: "error",
@@ -26,6 +26,7 @@ export async function request(url, signal, body, headers = {}, raw = false) {
     },
     ...(body && { method: "POST", body: JSON.stringify(body) }),
   });
+  if (policy && /no-store|private/i.test(r.headers.get("cache-control") ?? "")) policy.ttl = 0;
   if (!r.ok) {
     await r.body?.cancel();
     if (r.status === 404 && url === "https://api.openai.com/v1/responses") {
@@ -57,13 +58,14 @@ function events(text) {
     .map((s) => JSON.parse(s.slice(5)));
 }
 
-export async function mcpContent(endpoint, name, args, signal) {
+export async function mcpContent(endpoint, name, args, signal, policy) {
   const data = await request(
     endpoint,
     signal,
     { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
     { accept: "application/json, text/event-stream" },
     true,
+    policy,
   );
   const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))?.result;
   if (!result || result.isError) throw Error("MCP failure");

@@ -46,13 +46,23 @@ async function check(url) {
   return addresses[0];
 }
 
+function localOnly(url) {
+  return Boolean(url.search || /(^|\.)(github\.com|githubusercontent\.com)\.?$/i.test(url.hostname));
+}
+
 // Only direct public HTTP reads; never share across sessions or cache failures.
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = sessionCache(8, now);
-  return (url, caller) =>
-    pages(url.href, caller, async (signal) => {
+  return async (url, caller, output) => {
+    const result = await pages(url.href, caller, async (signal) => {
       const policy = { ttl: 60000 };
-      const text = await fetchPage(url, signal, 0, policy);
+      let text;
+      try {
+        text = await fetchPage(url, signal, 0, policy);
+      } catch (error) {
+        // Even an unsupported response (e.g. binary) can prohibit storage.
+        return { value: { error, ttl: policy.ttl }, ttl: 0 };
+      }
       const body = text?.html ?? text;
       const reusable =
         body?.trim() &&
@@ -61,12 +71,17 @@ export function pageCache(fetchPage = direct, now = Date.now) {
         !/^(?:just a moment\b)|<title>just a moment\b/im.test(body.trim());
       // Only this cached response owns its last selection. Do not retain a DOM.
       const value = reusable && text.html ? { html: body, last: null } : text;
-      return { value, ttl: reusable ? policy.ttl : 0 };
+      return { value: { page: value, ttl: policy.ttl }, ttl: reusable ? policy.ttl : 0 };
     });
+    if (output) output.ttl = result.ttl;
+    if (result.error) throw result.error;
+    return result.page;
+  };
 }
 
 // Pin the socket to a validated address, including after every redirect.
 async function direct(url, signal, depth = 0, policy = {}) {
+  if (localOnly(url)) policy.ttl = 0;
   const ip = await check(url);
   signal.throwIfAborted();
   const response = await new Promise((resolve, reject) => {
@@ -253,7 +268,25 @@ async function github(url, signal) {
   ).stdout;
 }
 
-export async function readPage({ url: value, match, offset = 0 }, config, parent, cache) {
+function matchingText(text, { match, section }, limit) {
+  if (!match?.trim() || (section && text.length <= limit)) return text;
+  const literal = match.trim().toLowerCase();
+  const lower = text.toLowerCase();
+  // A request for fn() often points to a signature such as fn(arg).
+  const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
+  const parts = [];
+  let end = 0;
+  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
+    const start = Math.max(end, at - 160);
+    end = at + needle.length + 400;
+    parts.push(text.slice(start, end));
+  }
+  return parts.join("\n…\n");
+}
+
+export async function readPage({ url: value, match, offset = 0, reader }, config, parent, cache, files) {
+  if (reader !== undefined && !config.read.includes(reader))
+    throw Error("Reader not enabled. Check /scoped-search.");
   const failed = [];
   let partial, missing;
   try {
@@ -261,21 +294,25 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
     const local = new URL(url);
     url.hash = "";
     const git = /^(www\.)?github\.com\.?$/i.test(url.hostname);
-    const localOnly = url.search || /(^|\.)(github\.com|githubusercontent\.com)\.?$/i.test(url.hostname);
-    const order =
-      git && config.read.includes("gh") ? ["gh", ...config.read.filter((id) => id !== "gh")] : config.read;
+    const restricted = localOnly(url);
+    const order = git
+      ? ["gh", "http"].filter((id) => config.read.includes(id))
+      : config.read.filter((id) => id !== "gh" && (!restricted || id === "http"));
+    const policy = { ttl: 60000 };
+    // Preserve any earlier direct access check even for explicitly selected hosted readers.
+    const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);
     for (const id of order) {
+      if (reader && id !== reader && !(id === "http" && directFirst)) continue;
       parent?.throwIfAborted();
-      if (id === "gh" && !git) continue;
-      if (localOnly && id !== "http" && id !== "gh") continue;
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
-      let text;
+      let text, extracted;
       const focus = { match, section: false };
       try {
         if (id !== "http") await check(url);
         if (id === "http") {
-          const page = cache && !git ? await cache(url, signal) : await direct(url, signal);
+          const page = cache && !git ? await cache(url, signal, policy) : await direct(url, signal, 0, policy);
+          if (reader && id !== reader) continue;
           text = await selection(page, local.hash, focus);
         }
         if (id === "gh") text = await github(url, signal);
@@ -285,10 +322,11 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
             "web_fetch_exa",
             { urls: [url.href], maxCharacters: 40000 },
             signal,
+            policy,
           );
           text = content.map((item) => item.text).join("\n");
         }
-        if (id === "jina") text = await request("https://r.jina.ai/" + url.href, signal, null, {}, true);
+        if (id === "jina") text = await request("https://r.jina.ai/" + url.href, signal, null, {}, true, policy);
         if (id === "keenable")
           text = (
             await request(
@@ -296,12 +334,12 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
               signal,
               { urls: [url.href] },
               { "X-Keenable-Title": "pi-search" },
+              false,
+              policy,
             )
           ).results[0].content;
-        text = text
-          .trim()
-          .replace(/[ \t]+/g, " ")
-          .replace(/ *\r?\n[ \r\n]*/g, "\n");
+        extracted = text.trim();
+        text = extracted.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g, "\n");
         if (!text || /^just a moment\b/i.test(text)) throw Error();
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
@@ -310,21 +348,30 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         failed.push(id);
         continue;
       }
-      if (match?.trim() && !(focus.section && text.length <= config.maxChars)) {
-        const literal = match.trim().toLowerCase();
-        const lower = text.toLowerCase();
-        // A request for fn() often points to a signature such as fn(arg).
-        const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
-        const parts = [];
-        let end = 0;
-        for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
-          const start = Math.max(end, at - 160);
-          end = at + needle.length + 400;
-          parts.push(text.slice(start, end));
-        }
-        text = parts.join("\n…\n") || "No match";
-      }
+      text = matchingText(text, focus, config.maxChars);
       const next = offset + config.maxChars;
+      const notes = [];
+      if (text.length > next) notes.push("… offset=" + next);
+      const hosted = id !== "http" && id !== "gh";
+      if (hosted || !text) {
+        const others = order.filter((other) => other !== id && !failed.includes(other));
+        notes.push(
+          "Extraction may be incomplete." + (others.length ? " Other readers: " + others.join(", ") : ""),
+        );
+      }
+      if (
+        files &&
+        config.spillToFile !== false &&
+        !restricted &&
+        policy.ttl &&
+        !focus.shell &&
+        (extracted.length > config.maxChars || !text)
+      ) {
+        parent?.throwIfAborted();
+        const path = await files.save(extracted);
+        parent?.throwIfAborted();
+        if (path) notes.push((focus.section ? "Extracted section: " : "Extracted text: ") + path);
+      }
       const result =
         "[" +
         id +
@@ -333,8 +380,8 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         (id === "http" ? local.href : url.href) +
         "\n" +
         (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
-        text.slice(offset, next) +
-        (text.length > next ? "\n… offset=" + next : "");
+        (text ? text.slice(offset, next) : "No match in extracted text.") +
+        (notes.length ? "\n" + notes.join("\n") : "");
       if (!focus.shell || focus.section) return result;
       partial = result;
     }

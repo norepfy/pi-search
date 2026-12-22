@@ -28,7 +28,7 @@ test("scopes persist, including disabled-all; malformed settings cannot enable d
   assert.equal(statSync(path).mode & 0o777, 0o600);
   await assert.rejects(search({ query: "a" }, load(path)), /enable search/);
   await assert.rejects(readPage({ url: "https://example.org" }, load(path)), /No applicable/);
-  for (const raw of ['{"apiKeys":"secret"', '{"search":["unknown"]}', '{"width":0}']) {
+  for (const raw of ['{"apiKeys":"secret"', '{"search":["unknown"]}', '{"width":0}', '{"spillToFile":"false"}']) {
     writeFileSync(path, raw);
     assert.throws(() => load(path), /^Error: Invalid pi-search.json/);
   }

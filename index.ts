@@ -5,12 +5,18 @@ import { join } from "node:path";
 import { catalogs, load, save } from "./src/settings.mjs";
 import { anonymousSources, credential, search, searchCache } from "./src/search.mjs";
 import { githubStatus, readPage, pageCache } from "./src/page.mjs";
+import { extractionFiles } from "./src/extractions.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 const query = Type.String({ minLength: 1, maxLength: 600 });
 export default function (pi: ExtensionAPI) {
   let cache = pageCache(),
     queries = searchCache();
+  let files: ReturnType<typeof extractionFiles> | undefined;
+  pi.on("session_shutdown", async () => {
+    await files?.close();
+    files = undefined;
+  });
   pi.on("session_start", () => {
     cache = pageCache();
     queries = searchCache();
@@ -46,9 +52,11 @@ export default function (pi: ExtensionAPI) {
       url: Type.String({ maxLength: 2048 }),
       match: Type.Optional(Type.String()),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
+      reader: Type.Optional(Type.String({ description: "Try one enabled reader by ID." })),
     }),
     async execute(_, params, signal) {
-      return result(await readPage(params, load(path), signal, cache));
+      files ??= extractionFiles();
+      return result(await readPage(params, load(path), signal, cache, files));
     },
   });
   pi.registerCommand("scoped-search", {
