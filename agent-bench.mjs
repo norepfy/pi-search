@@ -116,6 +116,7 @@ const evidence = [
 ];
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
+if (process.env.SKIP_ACCESS) delete entries.access;
 if (process.env.BASELINE) entries.previous = resolve(process.env.BASELINE);
 const home = homedir();
 async function run(arm, task, round) {
