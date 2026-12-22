@@ -114,8 +114,71 @@ const evidence = [
     /docs\.python\.org/,
   ],
 ];
+const reading = [
+  [
+    "go",
+    "查阅 https://pkg.go.dev/strings#CutPrefix 。CutPrefix 从哪一版 Go 引入？空前缀和未匹配前缀时分别返回什么？附链接。",
+    /1\.20/,
+    /true/i,
+    /false/i,
+    /pkg\.go\.dev\/strings/,
+  ],
+  [
+    "sqlite",
+    "查阅 https://www.sqlite.org/lang_select.html#limitoffset 。LIMIT -1 的语义是什么？LIMIT 5,10 等价于哪条带 OFFSET 的写法？附链接。",
+    /无限|没有上限|不限制|不限|不设限|无上限|no upper bound/i,
+    /limit\s+10\s+offset\s+5/i,
+    /sqlite\.org\/lang_select/,
+  ],
+  [
+    "git",
+    "阅读 https://git-scm.com/docs/git-restore#_description ，未指定 --source 时，加和不加 --staged 分别默认从何恢复？已跟踪文件在恢复源不存在会怎样？附链接。",
+    /head/i,
+    /暂存|索引|index/i,
+    /删除|移除|删掉|removed/i,
+    /git-scm\.com\/docs\/git-restore/,
+  ],
+  [
+    "dynamic",
+    "阅读 https://quotes.toscrape.com/js/ ，给出页面第一句名言的前 8 个英文单词、作者和页面链接。",
+    /the world as we have created it is/i,
+    /Einstein/i,
+    /quotes\.toscrape\.com\/js/,
+  ],
+  [
+    "held-rust",
+    "Read https://doc.rust-lang.org/std/primitive.str.html#method.rsplit_once . State the stabilization version, whether the first or last delimiter is used, and the result if absent. Cite the URL.",
+    /1\.52/,
+    /last|final|rightmost|最后|最右/i,
+    /None/,
+    /doc\.rust-lang\.org\/std\/primitive\.str/,
+  ],
+  [
+    "held-mdn",
+    "查阅 https://developer.mozilla.org/zh-CN/docs/Web/JavaScript/Reference/Global_Objects/Array/at ，下标 -1 有什么含义？超出范围返回什么？附链接。",
+    /最后|末尾|最末|倒数第一个/,
+    /undefined/i,
+    /developer\.mozilla\.org/,
+  ],
+  [
+    "held-compare",
+    "Compare https://pkg.go.dev/strings#Fields and https://docs.python.org/3/library/stdtypes.html#str.split for whitespace-only input with default splitting. Give each result and cite both pages.",
+    /empty|空|\[\]/i,
+    /pkg\.go\.dev\/strings/,
+    /docs\.python\.org\/3\/library\/stdtypes/,
+  ],
+  [
+    "held-search",
+    "搜索 TypeScript 官方发布说明，satisfies 操作符在哪个稳定版本引入？会不会改变表达式推断出的类型？附官方原文链接。",
+    /4\.9/,
+    /不改变|不会|不改动|保留|without changing|不影响/i,
+    /typescriptlang\.org|devblogs\.microsoft\.com/,
+  ],
+];
+const readers = process.env.SUITE === "reading";
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
+if (readers) entries.lite6k = entries.lite;
 if (process.env.SKIP_ACCESS) delete entries.access;
 if (process.env.BASELINE) entries.previous = resolve(process.env.BASELINE);
 const home = homedir();
@@ -132,17 +195,23 @@ async function run(arm, task, round) {
     compaction: { enabled: false },
     retry: { provider: { maxRetries: 0 } },
   });
-  json("pi-search", { search: ["keenable"], read: ["gh", "http"] });
+  json("pi-search", { search: ["keenable"], ...(readers ? {} : { read: ["gh", "http"] }) });
   json("web-search", {
     searchProvider: "keenable",
     webSearch: { allowedProviders: ["keenable"] },
-    fetchRouting: { providers: ["http"] },
+    fetchRouting: readers
+      ? { providers: ["http", "jina"], allowRemoteHostedProviders: true }
+      : { providers: ["http"] },
   });
   mkdirSync(join(cwd, "pi-web-search-lite"));
   json("pi-web-search-lite/config", {
     provider: "keenable",
     apiKeys: { keenable: "anonymous-benchmark" },
-    fetch: { extractors: ["html"] },
+    ...(arm === "lite6k"
+      ? { fetch: { maxCharsPerPage: 6000 } }
+      : readers
+        ? {}
+        : { fetch: { extractors: ["html"] } }),
   });
   const started = Date.now();
   const child = spawn(
@@ -236,11 +305,13 @@ try {
       .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
   );
   for (let r = 1; r <= +rounds; r++)
-    for (const task of (process.env.SUITE === "evidence"
-      ? evidence
-      : process.env.SUITE === "holdout"
-        ? holdout
-        : tasks
+    for (const task of (readers
+      ? reading
+      : process.env.SUITE === "evidence"
+        ? evidence
+        : process.env.SUITE === "holdout"
+          ? holdout
+          : tasks
     ).slice(0, +count)) {
       if (process.env.TASK && task[0] !== process.env.TASK) continue;
       await Promise.all(
