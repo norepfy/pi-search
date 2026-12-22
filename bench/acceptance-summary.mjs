@@ -61,7 +61,9 @@ report(
     .filter((g) => g.length === 3 && !g.some((r) => r.stop === "timeout"))
     .flat(),
 );
-const groups = rows[0].toolMs !== undefined
+const groups = rows[0].readLimits
+  ? { text: ["timestamps", "uri"], json: ["vite"], pdf: ["bank"] }
+  : rows[0].toolMs !== undefined
   ? {
       discovery: ["ev", "ecb", "languages", "bepi", "nobelmed", "contrast", "july"],
       documents: ["timestamps", "uri"],
