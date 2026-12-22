@@ -5,6 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
+import { numericEdge } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
 import { mcpContent, request } from "./search.mjs";
 
@@ -349,6 +350,13 @@ function matchingText(text, terms, limit, seen, paged) {
     const extra = Math.max(0, Math.floor((limit - reserved) / headings.length));
     for (const h of headings) h[1] = Math.min(h[0] + 2100, h[1] + extra);
   }
+  // Align before subtracting so the same number never appears in both tiers.
+  for (const ranges of [first, repeats]) {
+    for (const range of ranges) {
+      range[0] = numericEdge(text, range[0]);
+      range[1] = numericEdge(text, range[1], true);
+    }
+  }
   // Subtract primary ranges before merging repeats: a chain of overlapping
   // common terms must not push a rarer target beyond the first screen.
   let rest = repeats;
@@ -448,7 +456,10 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
       };
       const view = pdf && pdfView(pdf, local.hash, select, offset);
       text = view ? view.text : select(extracted).filter(Boolean).join(gap);
-      const next = offset + config.maxChars;
+      // If a number itself exceeds a caller's slice, exact offsets take priority.
+      const edge = (at) => numericEdge(text, at, false, config.maxChars);
+      const start = edge(offset);
+      const next = edge(start + config.maxChars);
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);
       const hosted = id !== "http" && id !== "gh";
@@ -479,7 +490,7 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         (id === "http" ? local.href : url.href) +
         "\n" +
         (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
-        (text ? (view?.continued ?? "") + text.slice(offset, next) : "No match in extracted text.") +
+        (text ? (view?.continued ?? "") + text.slice(start, next) : "No match in extracted text.") +
         (notes.length ? "\n" + notes.join("\n") : "");
       if (!focus.shell || focus.section) return result;
       partial = result;

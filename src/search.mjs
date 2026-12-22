@@ -1,4 +1,5 @@
 import { sessionCache } from "./cache.mjs";
+import { numericEdge } from "./boundary.mjs";
 
 export const anonymousSources = Object.freeze(["exa-mcp", "parallel-mcp", "keenable"]);
 
@@ -446,5 +447,5 @@ export async function search(params, config, ctx, signal, run = lookup) {
 }
 
 export function clip(text, n) {
-  return text.length <= n ? text : text.slice(0, n - 1) + "…";
+  return text.length <= n ? text : text.slice(0, numericEdge(text, n - 1)) + "…";
 }

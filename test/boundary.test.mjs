@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readPage } from "../src/page.mjs";
+import { clip } from "../src/search.mjs";
+
+const page = (body, params, maxChars = 6000) =>
+  readPage({ url: "https://example.org/rates", ...params }, { read: ["http"], maxChars }, null, async () => body);
+
+test("a match cannot silently turn a 25 basis point cut into 5", async () => {
+  const body = "Decision: 25 basis points." + " ".padEnd(160 - "5 basis points.".length, "x") + "rates";
+  assert.match(await page(body, { match: "rates" }), /25 basis points/);
+});
+
+test("keep signed grouped decimals and dates whole around literal and PDF windows", async () => {
+  for (const amount of ["−12,345.67%", "(23,004)", "2027-06-01", "+3.5%", "1.5万元"]) {
+    const body = "x".repeat(300) + amount + "y".repeat(158) + "tag" + "z".repeat(398) + amount + " test";
+    for (const raw of [body, { pdf: body }]) {
+      const text = await page(raw, { match: "tag" });
+      assert.equal(text.split(amount).length, 3, amount);
+    }
+  }
+});
+
+test("the advertised continuation starts at the number and loses no text", async () => {
+  const prefix = "x".repeat(496) + " ";
+  const amount = "-12,345.60%";
+  const body = prefix + amount + " last";
+  const first = await page(body, {}, 500);
+  assert.ok(first.endsWith(prefix + "\n… offset=497"));
+  assert.ok((await page(body, { offset: 497 }, 500)).endsWith(amount + " last"));
+  assert.ok((await page(body, { offset: 500 }, 500)).endsWith(amount + " last"));
+  assert.equal(clip(body, 501), prefix + "…");
+});
