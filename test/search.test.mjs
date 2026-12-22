@@ -4,20 +4,11 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { search, lookup } from "../src/search.mjs";
-import { load, menuRows, save } from "../src/settings.mjs";
+import { load, save } from "../src/settings.mjs";
 import { readPage } from "../src/page.mjs";
 
 const config = { search: ["keenable", "exa-mcp", "parallel-mcp"], read: ["http"], width: 1, maxChars: 2000 };
 const hit = (name) => ({ url: "https://example.org/" + name, title: name, snippet: "summary" });
-
-test("the menu follows enabled priority and surfaces configured APIs without enabling them", () => {
-  const active = ["parallel-mcp", "exa-mcp"];
-  const rows = menuRows("search", active, new Set(["exa-lite"]));
-  assert.deepEqual(rows.slice(0, 4), ["parallel-mcp", "exa-mcp", "exa-lite", "keenable"]);
-  assert.deepEqual(active, ["parallel-mcp", "exa-mcp"]);
-  assert.equal(new Set(rows).size, rows.length);
-  assert.deepEqual(menuRows("read", ["jina", "http"], new Set()).slice(0, 2), ["jina", "http"]);
-});
 
 test("scopes persist, including disabled-all; malformed settings cannot enable defaults", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-search-"));

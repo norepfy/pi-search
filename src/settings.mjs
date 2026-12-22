@@ -5,16 +5,6 @@ import { anonymousSources, searches } from "./search.mjs";
 import { readers } from "./page.mjs";
 
 export const catalogs = { search: searches, read: readers };
-// Keep enabled rows in execution order; credentials only affect the disabled rows.
-export function menuRows(kind, active, configured) {
-  const other = Object.keys(catalogs[kind]).filter((id) => !active.includes(id));
-  if (kind === "search") {
-    const group = (id) => (configured.has(id) ? 0 : anonymousSources.includes(id) ? 1 : 2);
-    other.sort((a, b) => group(a) - group(b));
-  }
-  return [...active, ...other];
-}
-
 export function load(path) {
   let json;
   try {

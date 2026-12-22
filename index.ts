@@ -2,8 +2,8 @@ import { getAgentDir, readStoredCredential, type ExtensionAPI } from "@earendil-
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { catalogs, load, menuRows, save } from "./src/settings.mjs";
-import { credential, search, searchCache } from "./src/search.mjs";
+import { catalogs, load, save } from "./src/settings.mjs";
+import { anonymousSources, credential, search, searchCache } from "./src/search.mjs";
 import { githubStatus, readPage, pageCache } from "./src/page.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -70,7 +70,14 @@ export default function (pi: ExtensionAPI) {
       const apply = await ctx.ui.custom<boolean>((tui, theme, _keys, done) => {
         let kind: "search" | "read" = "search",
           cursor = 0;
-        const ids = () => menuRows(kind, config[kind], configured);
+        // Keep menu-only logic here: /reload can retain the previous .mjs exports.
+        const group = (id: string) => (configured.has(id) ? 0 : anonymousSources.includes(id) ? 1 : 2);
+        const searchRows = Object.keys(catalogs.search).sort((a, b) => group(a) - group(b));
+        const ids = () => {
+          const active: string[] = config[kind];
+          const rows = kind === "search" ? searchRows : Object.keys(catalogs.read);
+          return [...active, ...rows.filter((id) => !active.includes(id))];
+        };
         let hint = "";
         return {
           invalidate() {},
