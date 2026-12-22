@@ -86,7 +86,14 @@ async function codex(query, ctx, signal) {
     { authorization: "Bearer " + token, "chatgpt-account-id": account, accept: "text/event-stream" },
     true,
   );
-  const output = events(stream).find((e) => e.type === "response.completed")?.response.output ?? [];
+  const frames = events(stream);
+  const completed = frames.find((e) => e.type === "response.completed");
+  if (!completed) throw Error("Incomplete Codex stream");
+  // Codex may send the cited message only in output_item.done, leaving final output empty.
+  const final = completed.response?.output ?? [];
+  const output = final.some((item) => item.type === "message")
+    ? final
+    : frames.filter((e) => e.type === "response.output_item.done").map((e) => e.item);
   return output
     .flatMap((i) => i.content ?? [])
     .flatMap((part) =>
