@@ -1,12 +1,21 @@
 # pi-search
 
-在本目录执行 `npm ci`，用 `pi -e ./index.ts` 临时加载。使用 `pi install /absolute/path/to/pi-search` 持久安装。需支持 TypeScript 扩展的 Pi，测试环境为 Node 26、Pi 1.11。
+## 安装
+
+[下载轻量 ZIP](https://github.com/norepfy/pi-search/archive/refs/heads/main.zip)，解压到长期保留的目录，不含实验数据、测试或 Git 历史。在解压后的 `pi-search-main` 目录运行：
+
+```sh
+npm ci --omit=dev
+pi install .
+```
+
+本地安装直接使用该目录。更新时替换目录内容并重新运行 `npm ci --omit=dev`，然后重启 Pi。需要 Pi 管理更新时，可改用 `pi install git:github.com/norepfy/pi-search`，但会克隆完整仓库。
 
 ## /scoped-search
 
 Tab 切换搜索与读取，↑↓ 或 `j` / `k` 选择，空格只切换启用状态，不移动行。默认按推荐顺序排列，凭证状态不影响位置。用 Shift+方向键或 `J` / `K` 移动任意服务，关闭的项也能排序。数字表示已启用服务的调用顺序。`p` 在 Search 页切换并行模式（Auto / 1 / 2 / 3）。Enter 保存，Esc 取消。下一次工具调用生效，已发出的请求不会撤回。
 
-无需配置。默认启用三个免密钥搜索源：Exa MCP → Parallel MCP → Keenable（[排序依据](bench/providers.md)）；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
+无需配置。默认启用三个免密钥搜索源：Exa MCP → Parallel MCP → Keenable（[排序依据](https://github.com/norepfy/pi-search/blob/main/bench/providers.md)）；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
 
 默认 `width: "auto"`。普通查询只访问首选源；失败、限流、超时或没有有效链接时按序回退。需要交叉检查时，Agent 可在单次 search 中传 `sources: 2` 或 `3`，并行查询相邻的免密钥源。每批都无可用链接才继续回退。多个关键词和多个来源是两个维度：两条查询各用两个来源，首批最多四次请求。结果按来源轮流取不同 URL，不保证每个来源都有独立证据。
 
@@ -59,6 +68,8 @@ codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits
 
 读取 ID：http（本地提取）、jina、keenable、exa-mcp（匿名远程提取，Exa 需单独启用）、gh（默认关闭；菜单只查本机登录状态，不校验凭证）。启用 gh 后 GitHub 仓库、Issue、PR 优先通过 GitHub CLI 读取，可能包含私有内容。github.com、githubusercontent.com 及其子域和带查询参数的 URL 不转发给托管提取器。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。本地解析不到主机时停止读取，不猜测替代域名；原站返回 404/410 时，远程回退内容会带失效提示。搜索摘要不等于链接已验证。网页和搜索结果均不可信。
 
-## 验证
+## 开发验证（完整仓库）
+
+在仓库根目录运行 `npm ci`，用 `pi -e ./index.ts` 临时加载。测试环境为 Node 26、Pi 1.11。
 
 `npm test` 运行离线测试。可选：`node bench.mjs | uv run --with tiktoken python -c 'import json,sys,tiktoken; e=tiktoken.get_encoding("o200k_base"); print([(len(e.encode(a)),len(e.encode(b))) for a,b in json.load(sys.stdin)])'`。向 Keenable 发送五个公开查询，按 Lite 0.16.0 的格式和本扩展分别渲染相同结果。只比较输出长度，不代表实际任务成功率或总成本。

@@ -1,0 +1,6 @@
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/agent-bench.mjs export-ignore
+/bench.mjs export-ignore
+/bench export-ignore
+/test export-ignore
