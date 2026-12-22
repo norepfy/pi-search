@@ -96,6 +96,19 @@ test("a continuation inside a PDF page label restores only the missing prefix", 
     assert.ok((await read(["first", "second"], start + i)).endsWith(label + "second"));
 });
 
+test("match typographic spaces and soft line breaks without changing the quoted evidence", async () => {
+  const read = fixture("Release\u00a021 finalized.\nUse new\nthreads with 12\u202f345 items.");
+  const result = await read(["Release 21", "new threads", "12 345"]);
+  assert.match(result, /Release\u00a021 finalized\.\nUse new\nthreads with 12\u202f345 items\./);
+  assert.match(await read("Release 21"), /Release\u00a021/);
+  assert.match(await read("new threads"), /new\nthreads/);
+  assert.match(await read("12 345"), /12\u202f345/);
+  assert.match(await read("Release21"), /No match/);
+  assert.match(await fixture("Page end\fstart")("end start"), /No match/);
+  const pdf = fixture({ pdf: "First\fShip\u00a0date\nJuly 14" });
+  assert.match(await pdf("Ship date"), /PDF p\. 2/);
+});
+
 test("validate array bounds and literals before fetching", async () => {
   const read = fixture("six");
   for (const match of [[], Array(7).fill("x"), ["ok", " "], ["ok", 42]]) {

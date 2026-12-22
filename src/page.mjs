@@ -306,7 +306,7 @@ function standalone(text, at) {
 // Unicode lowercasing expands U+0130 to two code points. Keep source slice
 // positions in UTF-16 units by using its simple lowercase mapping instead.
 function fold(text) {
-  return text.replaceAll("\u0130", "i").toLowerCase();
+  return text.replace(/[\p{Zs}\n]/gu, " ").replaceAll("\u0130", "i").toLowerCase();
 }
 
 // Reserve one window per literal before filling the remaining space with repeats.
