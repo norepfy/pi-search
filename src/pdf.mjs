@@ -1,26 +1,37 @@
 import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 export class PdfFailure extends Error {}
 
-// Pipe bytes, never a URL or a filename. Keep form feeds until after selection:
-// blank pages still count toward physical PDF page numbers.
-export async function pdfText(bytes, signal) {
-  if (bytes.toString("latin1", 0, 5) !== "%PDF-") throw new PdfFailure("Invalid PDF");
-  const pdf = await new Promise((resolve, reject) => {
+// Both parsers get the same bytes, process limits and cancellation signal.
+function run(command, args, bytes, signal) {
+  return new Promise((resolve, reject) => {
     const child = execFile(
-      "pdftotext",
-      ["-layout", "-enc", "UTF-8", "-", "-"],
+      command,
+      args,
       { env: { PATH: process.env.PATH }, signal, timeout: 8000, killSignal: "SIGKILL", maxBuffer: 3000000 },
-      (error, stdout) => {
-        if (!error) resolve(stdout);
-        else if (signal?.aborted) reject(signal.reason);
-        else reject(new PdfFailure(error.code === "ENOENT" ? "pdftotext not found" : "PDF extraction failed"));
-      },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
     // A missing executable or early exit can close the pipe before the write finishes.
-    child.stdin.on("error", () => {});
-    child.stdin.end(bytes);
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(bytes);
   });
+}
+
+export async function pdfText(bytes, signal) {
+  if (bytes.toString("latin1", 0, 5) !== "%PDF-") throw new PdfFailure("Invalid PDF");
+  const pdf = await run("pdftotext", ["-layout", "-enc", "UTF-8", "-", "-"], bytes, signal)
+    .catch((error) => {
+      // Only a missing or unusable binary warrants another engine, not a bad PDF or timeout.
+      signal?.throwIfAborted();
+      if (!["ENOENT", "EACCES", "EPERM"].includes(error.code)) throw error;
+      const worker = fileURLToPath(new URL("./pdf-worker.mjs", import.meta.url));
+      return run(process.execPath, ["--max-old-space-size=256", worker], bytes, signal);
+    })
+    .catch(() => {
+      signal?.throwIfAborted();
+      throw new PdfFailure("PDF extraction failed");
+    });
   if (!pdf.trim()) throw new PdfFailure("No extractable PDF text");
   // Bound the expansion of page and line labels even on pathological output.
   let budget = 3000000 - pdf.length;

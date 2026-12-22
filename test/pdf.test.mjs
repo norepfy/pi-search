@@ -11,7 +11,7 @@ import { pageCache, readPage } from "../src/page.mjs";
 import { pdfText } from "../src/pdf.mjs";
 
 const url = "https://93.184.216.34/report";
-const config = { read: ["http"], maxChars: 500, localPdf: true };
+const config = { read: ["http"], maxChars: 500 };
 
 function serve(t, bytes, headers = {}) {
   return t.mock.method(https, "get", (_, options, cb) => {
@@ -35,6 +35,40 @@ function parser(t, code) {
   if (code) writeFileSync(join(dir, "pdftotext"), "#!" + process.execPath + "\n" + code, { mode: 0o700 });
 }
 
+// A real, self-contained PDF. Blank pages must not renumber later evidence.
+function fixture() {
+  const data = "BT /F1 12 Tf 24 80 Td (Revenue 123) Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >>",
+    "<< /Type /Page /Parent 2 0 R /Resources << >> >>",
+    "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length " + data.length + " >>\nstream\n" + data + "\nendstream",
+  ];
+  let pdf = "%PDF-1.4\n";
+  let xref = "xref\n0 7\n0000000000 65535 f \n";
+  for (const [i, object] of objects.entries()) {
+    xref += String(pdf.length).padStart(10, "0") + " 00000 n \n";
+    pdf += i + 1 + " 0 obj\n" + object + "\nendobj\n";
+  }
+  return pdf + xref + "trailer\n<< /Root 1 0 R /Size 7 >>\nstartxref\n" + pdf.length + "\n%%EOF\n";
+}
+
+test("no system parser: default HTTP reads locally once, including after a blank page", async (t) => {
+  parser(t);
+  const get = serve(t, fixture());
+  const remote = t.mock.method(globalThis, "fetch", async () => new Response("unexpected"));
+  const cache = pageCache();
+  const first = await readPage({ url }, { ...config, read: ["http", "jina"] }, null, cache);
+  assert.match(first, /\[PDF p\. 2\]\nRevenue 123/);
+  const second = await readPage({ url: url + "#page=2", match: "Revenue" }, config, null, cache);
+  assert.match(second, /\[PDF p\. 2\]\nRevenue 123/);
+  assert.equal(get.mock.callCount(), 1);
+  await assert.rejects(readPage({ url }, { ...config, localPdf: false }, null, cache), /Read failed/);
+  assert.equal(remote.mock.callCount(), 0);
+});
+
 test("PDF excerpts and grep results identify the physical page even after blank pages", async (t) => {
   const page = "header\n" + "prior row\n".repeat(100) + "Revenue    101    202";
   const body = "Revenue    11    22\f\f" + page + "\fLast page\f";
@@ -55,7 +89,7 @@ test("PDF excerpts and grep results identify the physical page even after blank 
   assert.match(await read({ match: "not there" }), /No match in extracted text/);
 });
 
-test("the opt-in parser gets PDF bytes on stdin; concurrent queries share one direct read", {
+test("the default parser gets PDF bytes on stdin; concurrent queries share one direct read", {
   skip: process.platform === "win32",
 }, async (t) => {
   parser(t, String.raw`
@@ -77,12 +111,12 @@ test("the opt-in parser gets PDF bytes on stdin; concurrent queries share one di
   assert.doesNotMatch(get.mock.calls[1].arguments[1].headers.accept, /application\/pdf/);
 });
 
-test("missing pdftotext and malformed documents respect the existing fallback scope", async (t) => {
+test("malformed documents without pdftotext respect the existing fallback scope", async (t) => {
   parser(t);
   serve(t, "%PDF-data");
   const remote = t.mock.method(globalThis, "fetch", async () => new Response("hosted"));
   const c = { ...config, read: ["http", "jina"] };
-  await assert.rejects(readPage({ url, reader: "http" }, c), /pdftotext not found/);
+  await assert.rejects(readPage({ url, reader: "http" }, c), /PDF extraction failed/);
   await assert.rejects(readPage({ url: url + "?private" }, c), /Read failed/);
   assert.equal(remote.mock.callCount(), 0);
   assert.match(await readPage({ url }, c), /\[jina\][^]*hosted/);

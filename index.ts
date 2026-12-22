@@ -86,6 +86,7 @@ export default function (pi: ExtensionAPI) {
           const rows = kind === "search" ? searchRows : Object.keys(catalogs.read);
           return [...active, ...rows.filter((id) => !active.includes(id))];
         };
+        const pdfEnabled = () => config.localPdf !== false;
         let hint = "";
         return {
           invalidate() {},
@@ -109,7 +110,7 @@ export default function (pi: ExtensionAPI) {
               else list.splice(pos, 1);
               cursor = ids().indexOf(id);
             } else if (matchesKey(data, "p") && kind === "read") {
-              config.localPdf = !config.localPdf;
+              config.localPdf = !pdfEnabled();
             } else if (matchesKey(data, "p")) {
               config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
             } else {
@@ -133,7 +134,7 @@ export default function (pi: ExtensionAPI) {
             const mode =
               kind === "search"
                 ? "Parallel: " + (config.width === "auto" ? "Auto" : config.width)
-                : "Try in order   p Local PDF (HTTP · pdftotext): " + (config.localPdf ? "On" : "Off");
+                : "Try in order   p Local PDF (HTTP): " + (pdfEnabled() ? "On" : "Off");
             return [
               theme.fg("accent", "Pi Search   " + page + "   " + mode),
               ...ids().map((id, i) => {

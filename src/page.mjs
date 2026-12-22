@@ -311,7 +311,7 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
       : config.read.filter((id) => id !== "gh" && (!restricted || id === "http"));
     const policy = {
       ttl: 60000,
-      localPdf: config.localPdf === true && (!reader || reader === "http"),
+      localPdf: config.localPdf !== false && (!reader || reader === "http"),
     };
     // Preserve any earlier direct access check even for explicitly selected hosted readers.
     const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);

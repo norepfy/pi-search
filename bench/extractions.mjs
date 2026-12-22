@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { extractionFiles } from "../src/extractions.mjs";
 import { pageCache, readPage } from "../src/page.mjs";
 
-const config = { read: ["http", "exa-mcp", "jina"], maxChars: 6000 };
+const config = { localPdf: false, read: ["http", "exa-mcp", "jina"], maxChars: 6000 };
 const files = extractionFiles();
 const cache = pageCache();
 const paths = [];
