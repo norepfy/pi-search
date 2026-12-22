@@ -63,23 +63,29 @@ def run(folder):
         command("/reload", "Reloaded keybindings")
         menu = command("/scoped-search", "Esc Cancel")
         assert menu.index("[1] Exa MCP") < menu.index("[ ] Exa Lite") < menu.index("[ ] Keenable API")
-        assert "j Down" in menu and "k Up" in menu
-        expect("› [2] Exa MCP", b"j")
+        assert "j/k Select" in menu and "J/K Reorder" in menu
+        expect("› [2] Parallel MCP", b"j")
         expect("› [1] Exa MCP", b"k")
-        expect("› [2] Exa MCP", b"j")
+        expect("› [2] Parallel MCP", b"\x1b[B")
+        expect("› [1] Exa MCP", b"\x1b[A")
+        expect("› [2] Exa MCP", b"J")
+        expect("› [1] Exa MCP", b"K")
+        expect("› [2] Exa MCP", b"\x1b[1;2B")
+        expect("› [1] Exa MCP", b"\x1b[1;2A")
+        expect("› [2] Exa MCP", b"J")
         expect("Try in order", b"\t")
-        expect("› [2] HTTP", b"j")
+        expect("› [2] HTTP", b"\x1b[1;2B")
         expect("Saved:", b"\r")
         path = agent / "pi-search.json"
         saved = json.loads(path.read_text())
         assert saved["search"] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["read"] == ["jina", "http", "keenable"]
         assert "[1] Parallel MCP" in command("/scoped-search", "Esc Cancel")
-        expect("› [2] Parallel MCP", b"j")
+        expect("› [2] Parallel MCP", b"J")
         os.write(fd, b"\x1b")
         time.sleep(0.35)
         assert json.loads(path.read_text()) == saved
-        print("PASS: Pi reload, menu order, j/k, save, reopen and cancel")
+        print("PASS: Pi reload, selection and Shift reorder, save, reopen and cancel")
     finally:
         os.close(fd)
         try:

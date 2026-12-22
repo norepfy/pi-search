@@ -92,17 +92,20 @@ export default function (pi: ExtensionAPI) {
             if (matchesKey(data, Key.tab)) {
               kind = kind === "search" ? "read" : "search";
               cursor = 0;
-            } else if (matchesKey(data, Key.up)) cursor = (cursor + options.length - 1) % options.length;
-            else if (matchesKey(data, Key.down)) cursor = (cursor + 1) % options.length;
-            else if (data === " ") {
+            } else if (matchesKey(data, Key.up) || matchesKey(data, "k")) {
+              cursor = (cursor + options.length - 1) % options.length;
+            } else if (matchesKey(data, Key.down) || matchesKey(data, "j")) {
+              cursor = (cursor + 1) % options.length;
+            } else if (data === " ") {
               if (pos < 0) list.push(id);
               else list.splice(pos, 1);
               cursor = ids().indexOf(id);
             } else if (matchesKey(data, "p") && kind === "search") {
               config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
             } else {
-              const up = matchesKey(data, "k");
-              if (up || matchesKey(data, "j")) {
+              const up = matchesKey(data, Key.shift(Key.up)) || matchesKey(data, Key.shift("k"));
+              const down = matchesKey(data, Key.shift(Key.down)) || matchesKey(data, Key.shift("j"));
+              if (up || down) {
                 const to = pos + (up ? -1 : 1);
                 if (pos < 0) hint = "Press Space to enable this service first.";
                 else if (to < 0 || to >= list.length) hint = up ? "Already first." : "Already last.";
@@ -134,7 +137,7 @@ export default function (pi: ExtensionAPI) {
                 return theme.fg(cursor === i ? "accent" : rank < 0 ? "dim" : "text", line);
               }),
               theme.fg("warning", hint || "Enabled services may receive queries or URLs. Fees may apply."),
-              "Tab Switch   ↑↓ Select   Space Toggle   j Down   k Up",
+              "↑↓ or j/k Select   Shift+↑↓ or J/K Reorder   Space Toggle   Tab Switch",
               (kind === "search" ? "p Parallel   " : "") + "Enter Save   Esc Cancel",
               ...(kind === "search"
                 ? [theme.fg("dim", "Auto: AI may combine keyless sources. Keys are not verified.")]
