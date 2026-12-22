@@ -1,3 +1,7 @@
+import { sessionCache } from "./cache.mjs";
+
+const anonymous = new Set(["keenable", "exa-mcp", "parallel-mcp"]);
+
 export const searches = {
   keenable: "Keenable · anonymous",
   "exa-mcp": "Exa MCP",
@@ -27,7 +31,13 @@ export async function request(url, signal, body, headers = {}, raw = false) {
     if (r.status === 404 && url === "https://api.openai.com/v1/responses") {
       throw Error("HTTP 404: check openaiModel and project access");
     }
-    throw Error("HTTP " + r.status);
+    const error = Error("HTTP " + r.status);
+    if (r.status === 429) {
+      const retry = r.headers?.get("retry-after")?.trim();
+      const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+      error.retryMs = Number.isFinite(ms) ? Math.max(0, ms) : 5000;
+    }
+    throw error;
   }
   let text = "",
     size = 0;
@@ -70,7 +80,7 @@ async function mcp(endpoint, name, args, signal) {
 
 // This is a local presence check, never a network probe or an OAuth refresh.
 export function credential(id, config, stored = () => undefined, env = process.env) {
-  if (["keenable", "exa-mcp", "parallel-mcp"].includes(id)) return { label: "No key needed" };
+  if (anonymous.has(id)) return { label: "No key needed" };
   if (id === "codex") {
     return { label: stored("openai-codex")?.type === "oauth" ? "Signed in via Pi" : "Not signed in" };
   }
@@ -310,6 +320,27 @@ function hits(rows, n) {
     }));
 }
 
+// Keyed lookups never share results or rate limits across credentials.
+export function searchCache(now = Date.now) {
+  const cached = sessionCache(16, now);
+  const paused = new Map();
+  return (id, query, n, signal, load) => {
+    if (!anonymous.has(id)) return load(signal);
+    return cached(JSON.stringify([id, query, n]), signal, async (s) => {
+      if (paused.get(id) > now()) throw Error("HTTP 429");
+      try {
+        const value = await load(s);
+        const reuse = value.length && value.every((r) => r.url.length <= 2048);
+        return { value, ttl: reuse ? 30000 : 0 };
+      } catch (e) {
+        if (e.retryMs > 0 && !s.aborted)
+          paused.set(id, Math.max(paused.get(id) ?? 0, now() + Math.min(60000, e.retryMs)));
+        throw e;
+      }
+    });
+  };
+}
+
 export async function search(params, config, ctx, signal, run = lookup) {
   const queries = [
     ...new Set(
@@ -336,14 +367,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
             try {
               const caller = signal ? AbortSignal.any([signal, timeout]) : timeout;
               const fetchHits = async (s) => hits(await run(id, q, n, config, ctx, s), n);
-              const rows =
-                ctx?.queries && ["keenable", "exa-mcp", "parallel-mcp"].includes(id)
-                  ? await ctx.queries(JSON.stringify([id, q, n]), caller, async (s) => {
-                      const value = await fetchHits(s);
-                      const reuse = value.length && value.every((r) => r.url.length <= 2048);
-                      return { value, ttl: reuse ? 30000 : 0 };
-                    })
-                  : await fetchHits(caller);
+              const rows = await (ctx?.queries ? ctx.queries(id, q, n, caller, fetchHits) : fetchHits(caller));
               if (rows.length) return rows.map((r) => ({ ...r, id }));
               failures.push(id + ": empty");
             } catch (e) {

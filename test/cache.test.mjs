@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sessionCache } from "../src/cache.mjs";
 import { pageCache, readPage } from "../src/page.mjs";
-import { search } from "../src/search.mjs";
+import { request, search, searchCache } from "../src/search.mjs";
 
 const url = "https://example.org/docs";
 const config = { search: ["keenable"], read: ["http"], width: 1, maxChars: 800 };
@@ -11,7 +11,7 @@ const rows = [{ url, title: "Manual", snippet: "Sample".repeat(80) }];
 test("same anonymous query shares a flight and short TTL, not scope, count or output budget", async () => {
   let now = 0,
     calls = 0;
-  const ctx = { queries: sessionCache(16, () => now) };
+  const ctx = { queries: searchCache(() => now) };
   const run = async () => {
     calls++;
     return rows;
@@ -27,7 +27,7 @@ test("same anonymous query shares a flight and short TTL, not scope, count or ou
   await ask("query", 3, { search: ["exa-mcp"] });
   await ask("query", 4);
   await ask("Query");
-  await ask("query", 3, {}, { queries: sessionCache(16) });
+  await ask("query", 3, {}, { queries: searchCache() });
   assert.equal(calls, 5);
   now = 30000;
   await ask();
@@ -40,7 +40,7 @@ test("same anonymous query shares a flight and short TTL, not scope, count or ou
 
 test("failures and empty results retry; cached fallback never skips a recovered first source", async () => {
   const log = [],
-    ctx = { queries: sessionCache(16) };
+    ctx = { queries: searchCache() };
   const run = async (id) => {
     log.push(id);
     if (log.length === 1) throw Error("HTTP 503");
@@ -53,6 +53,33 @@ test("failures and empty results retry; cached fallback never skips a recovered 
   assert.match(await ask(), /parallel-mcp/);
   assert.match(await ask(), /keenable/);
   assert.deepEqual(log, ["keenable", "parallel-mcp", "keenable", "keenable"]);
+});
+
+test("429 skips only the limited source until Retry-After, respecting current scope and warm hits", async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  globalThis.fetch = async () => new Response("", { status: 429, headers: { "Retry-After": "2" } });
+  let now = 0;
+  const ctx = { queries: searchCache(() => now) },
+    calls = [];
+  const run = async (id, q) => {
+    calls.push(id);
+    if (q === "busy" && id === "keenable") return request(url);
+    return rows;
+  };
+  const ask = (query, sources = config.search) =>
+    search({ query }, { ...config, search: sources }, ctx, null, run);
+  await ask("warm");
+  assert.match(await ask("busy", ["keenable", "exa-mcp"]), /exa-mcp/);
+  assert.match(await ask("warm"), /Manual/);
+  assert.match(await ask("cold"), /HTTP 429/);
+  now = 1999;
+  assert.match(await ask("other", ["keenable", "parallel-mcp"]), /parallel-mcp/);
+  now++;
+  assert.match(await ask("cold"), /Manual/);
+  assert.deepEqual(calls, ["keenable", "keenable", "exa-mcp", "parallel-mcp", "keenable"]);
 });
 
 test("concurrent anchors share the HTTP response, never the selection", async () => {
