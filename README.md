@@ -15,7 +15,7 @@ pi install .
 
 Tab 切换搜索与读取，↑↓ 或 `j` / `k` 选择，空格只切换启用状态，不移动行。默认按推荐顺序排列，凭证状态不影响位置。用 Shift+方向键或 `J` / `K` 移动任意服务，关闭的项也能排序。数字表示已启用服务的调用顺序。`p` 在 Search 页切换并行模式（Auto / 1 / 2 / 3）。Enter 保存，Esc 取消。下一次工具调用生效，已发出的请求不会撤回。
 
-无需配置。默认启用三个免密钥搜索源：Exa MCP → Parallel MCP → Keenable（[排序依据](https://github.com/norepfy/pi-buff/blob/main/packages/dev/pi-search/bench/providers.md)）；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
+无需配置。默认启用三个免密钥搜索源：Exa MCP → Parallel MCP → Keenable（[排序依据](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)）；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
 
 默认 `width: "auto"`。普通查询只访问首选源；失败、限流、超时或没有有效链接时按序回退。需要交叉检查时，Agent 可在单次 search 中传 `sources: 2` 或 `3`，并行查询相邻的免密钥源。每批都无可用链接才继续回退。多个关键词和多个来源是两个维度：两条查询各用两个来源，首批最多四次请求。结果按来源轮流取不同 URL，不保证每个来源都有独立证据。
 
