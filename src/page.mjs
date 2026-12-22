@@ -283,25 +283,53 @@ async function github(url, signal) {
   ).stdout;
 }
 
-function matchingText(text, { match, section }, limit) {
-  if (!match?.trim() || (section && text.length <= limit)) return text;
-  const literal = match.trim().toLowerCase();
+const gap = "\n…\n";
+
+function matchingText(text, terms, limit, seen) {
   const lower = text.toLowerCase();
-  // A request for fn() often points to a signature such as fn(arg).
-  const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
-  const parts = [];
-  let end = 0;
-  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
-    const start = Math.max(end, at - 160);
-    end = at + needle.length + 400;
-    parts.push(text.slice(start, end));
+  const windows = [];
+  for (const literal of terms) {
+    // A request for fn() often points to a signature such as fn(arg).
+    const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
+    // Leave room for one excerpt per target, including PDF labels.
+    const share = Math.floor(limit / terms.length) - needle.length - 20;
+    const context = terms.length === 1 ? 560 : Math.max(0, Math.min(560, share));
+    const before = Math.floor(context * 2 / 7);
+    let end = 0;
+    for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
+      const start = Math.max(end, at - before);
+      end = at + needle.length + context - before;
+      windows.push({ start, end, first: !seen.has(literal) });
+      seen.add(literal);
+    }
   }
-  return parts.join("\n…\n");
+  const merged = [];
+  for (const window of windows.sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last && window.start < last.end) {
+      last.end = Math.max(last.end, window.end);
+      last.first ||= window.first;
+    } else merged.push(window);
+  }
+  const first = [];
+  const rest = [];
+  for (const window of merged) {
+    (window.first || terms.length === 1 ? first : rest).push(text.slice(window.start, window.end));
+  }
+  return [first.join(gap), rest.join(gap)];
 }
 
 export async function readPage({ url: value, match, offset = 0, reader }, config, parent, cache, files) {
   if (reader !== undefined && !config.read.includes(reader))
     throw Error("Reader not enabled. Check /scoped-search.");
+  if (Array.isArray(match)) {
+    if (!match.length || match.length > 6 || ![...match].every((term) => typeof term === "string" && term.trim()))
+      throw Error("match must contain 1–6 non-empty strings");
+    if (match.length === 1) match = match[0];
+  }
+  const multi = Array.isArray(match);
+  const terms = multi ? match : match?.trim() ? [match] : [];
+  const literals = [...new Set(terms.map((term) => term.trim().toLowerCase()))];
   const failed = [];
   let partial, missing, pdfFailure;
   try {
@@ -322,9 +350,8 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
       let text, extracted, pdf;
-      const focus = { match, section: false };
-      const select = (part) =>
-        matchingText(part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g, "\n"), focus, config.maxChars);
+      // A unique HTML definition may narrow a single query, never a batch.
+      const focus = { match: multi ? undefined : match, section: false };
       try {
         if (id !== "http") await check(url);
         if (id === "http") {
@@ -366,8 +393,28 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         if (e instanceof PdfFailure) pdfFailure = e.message;
         continue;
       }
-      const view = pdf && pdfView(pdf, local.hash, select, offset);
+      const seen = new Set();
+      const repeats = [];
+      const select = (part) => {
+        const normalized = part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g, "\n");
+        if (!literals.length || (focus.section && normalized.length <= config.maxChars)) return normalized;
+        const [first, rest] = matchingText(normalized, literals, config.maxChars, seen);
+        repeats.push(rest);
+        return first;
+      };
+      let view = pdf && pdfView(pdf, local.hash, select, offset);
       text = view ? view.text : select(extracted);
+      // Prioritize distinct hits across the whole document. Replay only the
+      // selected excerpts through pdfView for page labels, not the matcher.
+      if (repeats.some(Boolean)) {
+        text += gap;
+        if (pdf) {
+          let i = 0;
+          const tail = pdfView(pdf, local.hash, () => repeats[i++], offset - text.length);
+          if (offset >= text.length) view = tail;
+          text += tail.text;
+        } else text += repeats[0];
+      }
       const next = offset + config.maxChars;
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);

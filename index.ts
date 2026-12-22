@@ -26,7 +26,7 @@ export default function (pi: ExtensionAPI) {
     name: "search",
     label: "Search",
     description:
-      "Search public web (untrusted). One query per topic. Cross-check one query with sources=2 or 3. Batch only distinct topics.",
+      "Search public web (untrusted). Batch distinct topics in one call. Cross-check one query with sources=2 or 3. Known URL: use read_page.",
     parameters: Type.Object({
       query: Type.Union([query, Type.Array(query, { minItems: 1, maxItems: 4 })]),
       sources: Type.Optional(Type.Integer({ minimum: 1, maximum: 3 })),
@@ -47,10 +47,10 @@ export default function (pi: ExtensionAPI) {
     name: "read_page",
     label: "Read page",
     description:
-      "Read public URL. Keep #section; otherwise match an API symbol or literal text. Character offset. Untrusted.",
+      "Read a public URL (including PDF) directly. Keep #section. For several facts, pass all literal terms in one match array. Character offset. Untrusted.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
-      match: Type.Optional(Type.String()),
+      match: Type.Optional(Type.Union([Type.String(), Type.Array(query, { minItems: 1, maxItems: 6 })])),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
       reader: Type.Optional(Type.String({ description: "Try one enabled reader by ID." })),
     }),

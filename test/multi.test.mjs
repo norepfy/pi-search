@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { pageCache, readPage } from "../src/page.mjs";
+
+const url = "https://docs.example.org/reference";
+const config = { read: ["http"], maxChars: 500 };
+
+function fixture(body) {
+  let calls = 0;
+  const cache = pageCache(async () => {
+    assert.equal(++calls, 1);
+    return body;
+  });
+  return (match, offset = 0, hash = "") => readPage({ url: url + hash, match, offset }, config, null, cache);
+}
+
+test("one literal preserves symbol selection; batches reuse the full HTML or explicit fragment", async () => {
+  const read = fixture({
+    html: '<main><dl><dt id="api.open">open(file)</dt><dd>first</dd></dl>' +
+      '<dl><dt id="api.close">close(fd)</dt><dd>second</dd></dl></main>',
+  });
+  const one = await read("open()");
+  assert.doesNotMatch(one, /second/);
+  assert.equal(await read(["open()"]), one);
+  const both = ["open()", "close()"];
+  assert.match(await read(both), /first[^]*second/);
+  const fragment = await read(both, 0, "#api.close");
+  assert.match(fragment, /second/);
+  assert.doesNotMatch(fragment, /first/);
+  assert.equal(await read(["open()"]), one);
+});
+
+test("overlapping literal windows merge once; missing terms do not cause new reads", async () => {
+  const read = fixture("aXb " + "z".repeat(600) + "A.B evidence [x] trailing");
+  const result = await read(["[x]", " a.b ", "A.B", "absent"]);
+  assert.match(result, /A\.B evidence \[x\] trailing$/);
+  assert.equal(result.split("evidence").length, 2);
+  assert.doesNotMatch(result, /aXb|…/);
+  assert.match(await read(["missing", "unknown"]), /No match in extracted text/);
+});
+
+test("first hits share the budget before repeated windows, with a stable offset", async () => {
+  const read = fixture(("common " + "x".repeat(800)).repeat(6) + "rare");
+  const terms = ["common", "rare"];
+  const first = await read(terms);
+  assert.match(first, /common[^]*rare[^]*offset=500/);
+  assert.equal(first.slice(first.indexOf("\n") + 1, first.lastIndexOf("\n")).length, 500);
+  const next = await read(terms, 500);
+  assert.match(next, /common[^]*offset=1000/);
+  assert.doesNotMatch(next, /rare/);
+});
+
+test("PDF hits and continuations retain physical pages, including after blank pages", async () => {
+  const read = fixture({ pdf: "alpha\f\f" + ("alpha " + "x".repeat(800)).repeat(3) + "\fbeta\f" });
+  const terms = ["alpha", "beta"];
+  assert.match(await read(terms), /p\. 1\]\nalpha[^]*p\. 4\]\nbeta[^]*p\. 3\]\nalpha[^]*offset=500/);
+  assert.match(await read(terms, 500), /p\. 3\]/);
+  assert.doesNotMatch(await read(terms, 0, "#page=4"), /alpha/);
+});
+
+test("validate array bounds and literals before fetching", async () => {
+  const read = fixture("six");
+  for (const match of [[], Array(7).fill("x"), ["ok", " "], ["ok", 42]]) {
+    await assert.rejects(read(match), /match/);
+  }
+  assert.match(await read(["one", "two", "three", "four", "five", "six"]), /six/);
+});
