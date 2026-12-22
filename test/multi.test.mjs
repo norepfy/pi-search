@@ -58,6 +58,20 @@ test("PDF hits and continuations retain physical pages, including after blank pa
   assert.doesNotMatch(await read(terms, 0, "#page=4"), /alpha/);
 });
 
+test("overlapping repeated words cannot push a distant target off screen", async () => {
+  const read = fixture("one two ".repeat(12000) + "last signal");
+  const text = await read(["one", "two", "last"]);
+  assert.match(text, /one two[^]*last signal[^]*offset=500/);
+});
+
+test("a numbered section gets context below its heading, not just its index entry", async () => {
+  const body = "Contents\n7. Project scope .... 12\n8. Notes .... 13\n" + "x".repeat(3000) +
+    "\n\n7. Project scope\n\n" + "body ".repeat(250) + "final datum\n\n8. Notes\n\nend";
+  const result = await readPage({ url, match: ["7.", "8."] }, { ...config, maxChars: 6000 }, null, async () => body);
+  assert.match(result, /final datum/);
+  assert.ok(result.indexOf("final datum") < result.indexOf(".... 12"));
+});
+
 test("validate array bounds and literals before fetching", async () => {
   const read = fixture("six");
   for (const match of [[], Array(7).fill("x"), ["ok", " "], ["ok", 42]]) {

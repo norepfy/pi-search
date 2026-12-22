@@ -285,38 +285,74 @@ async function github(url, signal) {
 
 const gap = "\n…\n";
 
-function matchingText(text, terms, limit, seen) {
+function excerpts(text, windows) {
+  const parts = [];
+  let end = 0;
+  for (const [start, stop] of windows.sort((a, b) => a[0] - b[0])) {
+    if (stop <= end) continue;
+    if (parts.length && start >= end) parts.push(gap);
+    parts.push(text.slice(Math.max(end, start), stop));
+    end = stop;
+  }
+  return parts.join("");
+}
+
+function standalone(text, at) {
+  return /(?:^|\n\n)[^\n]{0,80}$/.test(text.slice(Math.max(0, at - 82), at)) &&
+    /^[^\n]{1,80}\n\n/.test(text.slice(at, at + 82));
+}
+
+// Reserve one window per literal before filling the remaining space with repeats.
+function matchingText(text, terms, limit, seen, paged) {
   const lower = text.toLowerCase();
-  const windows = [];
+  const first = [], repeats = [], headings = [];
   for (const literal of terms) {
-    // A request for fn() often points to a signature such as fn(arg).
     const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
-    // Leave room for one excerpt per target, including PDF labels.
-    const share = Math.floor(limit / terms.length) - needle.length - 20;
-    const context = terms.length === 1 ? 560 : Math.max(0, Math.min(560, share));
+    const share = Math.max(0, Math.floor(limit / terms.length) - needle.length - 20);
+    const context = terms.length === 1 ? 560 : Math.min(560, share);
     const before = Math.floor(context * 2 / 7);
-    let end = 0;
+    let best, end = 0;
     for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
       const start = Math.max(end, at - before);
       end = at + needle.length + context - before;
-      windows.push({ start, end, first: !seen.has(literal) });
+      const window = [start, end];
+      if (terms.length === 1) first.push(window);
+      else if (seen.has(literal)) repeats.push(window);
+      // A standalone heading is more useful than a reference to it in an index.
+      else if (!paged && standalone(text, at)) {
+        if (best) repeats.push(best);
+        const heading = [Math.max(0, at - Math.min(80, before)), end];
+        first.push(heading);
+        headings.push(heading);
+        seen.add(literal);
+      } else if (!best) best = window;
+      else repeats.push(window);
+    }
+    if (best && !seen.has(literal)) {
+      first.push(best);
       seen.add(literal);
     }
   }
-  const merged = [];
-  for (const window of windows.sort((a, b) => a.start - b.start)) {
-    const last = merged.at(-1);
-    if (last && window.start < last.end) {
-      last.end = Math.max(last.end, window.end);
-      last.first ||= window.first;
-    } else merged.push(window);
+  // Use otherwise free space for text below headings, sharing it across headings.
+  if (headings.length) {
+    const reserved = first.reduce((n, [a, b]) => n + b - a + 20, 0);
+    const extra = Math.max(0, Math.floor((limit - reserved) / headings.length));
+    for (const h of headings) h[1] = Math.min(h[0] + 2100, h[1] + extra);
   }
-  const first = [];
-  const rest = [];
-  for (const window of merged) {
-    (window.first || terms.length === 1 ? first : rest).push(text.slice(window.start, window.end));
+  // Subtract primary ranges before merging repeats: a chain of overlapping
+  // common terms must not push a rarer target beyond the first screen.
+  let rest = repeats;
+  for (const [start, end] of first) {
+    if (!rest.length) break;
+    rest = rest.flatMap(([a, b]) => {
+      if (a >= end || b <= start) return [[a, b]];
+      const ranges = [];
+      if (a < start) ranges.push([a, start]);
+      if (b > end) ranges.push([end, b]);
+      return ranges;
+    });
   }
-  return [first.join(gap), rest.join(gap)];
+  return [excerpts(text, first), excerpts(text, rest)];
 }
 
 export async function readPage({ url: value, match, offset = 0, reader }, config, parent, cache, files) {
@@ -394,27 +430,14 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         continue;
       }
       const seen = new Set();
-      const repeats = [];
       const select = (part) => {
-        const normalized = part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g, "\n");
-        if (!literals.length || (focus.section && normalized.length <= config.maxChars)) return normalized;
-        const [first, rest] = matchingText(normalized, literals, config.maxChars, seen);
-        repeats.push(rest);
-        return first;
+        const normalized = part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g,
+          multi && !pdf ? (s) => s.indexOf("\n") !== s.lastIndexOf("\n") ? "\n\n" : "\n" : "\n");
+        if (!literals.length || (focus.section && normalized.length <= config.maxChars)) return [normalized];
+        return matchingText(normalized, literals, config.maxChars, seen, !!pdf);
       };
-      let view = pdf && pdfView(pdf, local.hash, select, offset);
-      text = view ? view.text : select(extracted);
-      // Prioritize distinct hits across the whole document. Replay only the
-      // selected excerpts through pdfView for page labels, not the matcher.
-      if (repeats.some(Boolean)) {
-        text += gap;
-        if (pdf) {
-          let i = 0;
-          const tail = pdfView(pdf, local.hash, () => repeats[i++], offset - text.length);
-          if (offset >= text.length) view = tail;
-          text += tail.text;
-        } else text += repeats[0];
-      }
+      const view = pdf && pdfView(pdf, local.hash, select, offset);
+      text = view ? view.text : select(extracted).filter(Boolean).join(gap);
       const next = offset + config.maxChars;
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);

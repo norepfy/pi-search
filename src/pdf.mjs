@@ -47,15 +47,21 @@ export function pdfView(pdf, fragment, select, offset) {
   const target = /^#page=(\d+)$/i.exec(fragment);
   let text = "",
     continued = "";
-  for (const [i, page] of pages.entries()) {
-    if (target && Number(target[1]) !== i + 1) continue;
-    const part = select(page.trim());
-    if (!part) continue;
-    const label = "[PDF p. " + (i + 1) + "]\n";
+  const repeats = [];
+  function append(label, part) {
     if (text) text += "\n";
     if (text.length < offset && offset < text.length + label.length + part.length) continued = label;
     text += label + part;
   }
+  for (const [i, page] of pages.entries()) {
+    if (target && Number(target[1]) !== i + 1) continue;
+    const [part, rest] = select(page.trim());
+    const label = "[PDF p. " + (i + 1) + "]\n";
+    if (part) append(label, part);
+    if (rest) repeats.push([label, rest]);
+  }
+  if (repeats.length) text += "\n…";
+  for (const [label, rest] of repeats) append(label, rest);
   return {
     text,
     continued,
