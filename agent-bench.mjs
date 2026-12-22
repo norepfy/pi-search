@@ -234,7 +234,8 @@ const research = [
     /github\.com\/pypa\/pip|pip\.pypa\.io/,
   ],
 ];
-const researchMode = process.env.SUITE === "research";
+const final = process.env.SUITE === "acceptance" ? await import("./bench/acceptance.mjs") : null;
+const researchMode = process.env.SUITE === "research" || !!final;
 const readers = process.env.SUITE === "reading" || researchMode;
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
@@ -255,7 +256,11 @@ async function run(arm, task, round) {
     compaction: { enabled: false },
     retry: { provider: { maxRetries: 0 } },
   });
-  json("pi-search", { search: ["keenable"], ...(readers ? {} : { read: ["gh", "http"] }) });
+  json("pi-search", {
+    search: ["keenable"],
+    ...(final ? { read: ["http", "jina"] } : readers ? {} : { read: ["gh", "http"] }),
+  });
+  if (final) mkdirSync(join(cwd, "scratch"));
   json("web-search", {
     searchProvider: "keenable",
     webSearch: { allowedProviders: ["keenable"] },
@@ -278,8 +283,7 @@ async function run(arm, task, round) {
     "pi",
     [
       "--mode",
-      "json",
-      "-p",
+      ...(final ? ["rpc"] : ["json", "-p"]),
       "--offline",
       "--no-session",
       "-ne",
@@ -288,14 +292,16 @@ async function run(arm, task, round) {
       "-np",
       "--no-themes",
       "--no-mcp",
-      "--no-builtin-tools",
+      ...(final
+        ? ["--tools", "+grep,-bash,-edit,-write", "-e", resolve("bench/read-guard.ts")]
+        : ["--no-builtin-tools"]),
       "-e",
       entries[arm],
       "--model",
       model,
       "--thinking",
       "low",
-      prompt + " 必须调用联网工具核实，不超过 5 次调用；简短作答，仅给事实和对应来源 URL。",
+      ...(final ? [] : [prompt + " 必须调用联网工具核实，不超过 5 次调用；简短作答，仅给事实和对应来源 URL。"]),
     ],
     {
       cwd,
@@ -303,20 +309,33 @@ async function run(arm, task, round) {
         PATH: process.env.PATH,
         HOME: cwd,
         PI_CODING_AGENT_DIR: cwd,
-        GH_CONFIG_DIR: process.env.GH_CONFIG_DIR || join(home, ".config/gh"),
+        ...(final
+          ? { TMPDIR: join(cwd, "scratch") }
+          : { GH_CONFIG_DIR: process.env.GH_CONFIG_DIR || join(home, ".config/gh") }),
         LANG: "C.UTF-8",
         NODE_OPTIONS: "--import=" + new URL("./bench/network.mjs", import.meta.url).href,
       },
-      stdio: ["ignore", "pipe", "inherit"],
+      stdio: [final ? "pipe" : "ignore", "pipe", "inherit"],
     },
   );
   const row = { round, arm, id, model, tokens: 0, cache: 0, out: 0, turns: 0, tools: [], answer: "" };
-  const timer = setTimeout(() => {
-    row.stop = "timeout";
-    child.kill("SIGKILL");
-  }, 60000);
+  const prompts = [prompt].flat();
+  if (final) {
+    row.answers = [];
+    row.evidence = [];
+    prompts[0] +=
+      " 必须使用联网工具核实；可复用本次取得的材料。给定 URL 的问题需取到对应页面。简短作答，仅给事实和对应来源 URL。";
+  }
+  const timer = setTimeout(
+    () => {
+      row.stop = "timeout";
+      child.kill("SIGKILL");
+    },
+    final ? 90000 : 60000,
+  );
   const closed = new Promise((r) => child.once("close", r));
-  for await (const line of createInterface({ input: child.stdout })) {
+  const stream = final ? final.rpc(child, prompts, row) : createInterface({ input: child.stdout });
+  for await (const line of stream) {
     if (!line.startsWith("{")) continue;
     const { type, message: m } = JSON.parse(line);
     if (type !== "message_end") continue;
@@ -332,23 +351,37 @@ async function run(arm, task, round) {
       row.out += m.usage.output;
       row.answer = text;
       if (m.errorMessage) row.stop = m.stopReason;
-      if (row.turns >= 7 && m.stopReason === "toolUse") {
+      if (row.turns >= (final ? 8 : 7) && m.stopReason === "toolUse") {
         row.stop = "budget";
         child.kill("SIGKILL");
       }
     }
-    if (m.role === "toolResult")
-      row.tools.push({ name: m.toolName, error: m.isError, chars: text.length, head: text.slice(0, 140) });
+    if (m.role === "toolResult") {
+      if (final && !m.isError && m.toolName !== "web_enable") {
+        const normalized = final.normalize(text);
+        checks.forEach((check, i) => {
+          if (check.test(normalized) && !row.evidence.includes(i)) row.evidence.push(i);
+        });
+      }
+      row.tools.push({
+        name: m.toolName,
+        error: m.isError,
+        chars: text.length,
+        head: text.replaceAll(cwd, "<run>").slice(0, 140),
+      });
+    }
   }
   row.exit = await closed;
   clearTimeout(timer);
   row.ms = Date.now() - started;
   row.requests = readFileSync(join(cwd, "requests"), "utf8").length;
+  if (final) row.answer = row.answers.join("\n");
   row.pass =
+    (!final || row.answers.length === prompts.length) &&
     !row.exit &&
     !row.stop &&
     row.tools.some((t) => !t.error && t.name !== "web_enable") &&
-    checks.every((c) => c.test(row.answer));
+    checks.every((c) => c.test(final ? final.normalize(row.answer) : row.answer));
   console.log(JSON.stringify(row));
 }
 try {
@@ -365,15 +398,17 @@ try {
       .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
   );
   for (let r = 1; r <= +rounds; r++)
-    for (const task of (researchMode
-      ? research
-      : readers
-        ? reading
-        : process.env.SUITE === "evidence"
-          ? evidence
-          : process.env.SUITE === "holdout"
-            ? holdout
-            : tasks
+    for (const task of (final
+      ? final.tasks
+      : researchMode
+        ? research
+        : readers
+          ? reading
+          : process.env.SUITE === "evidence"
+            ? evidence
+            : process.env.SUITE === "holdout"
+              ? holdout
+              : tasks
     ).slice(0, +count)) {
       if (process.env.TASK && task[0] !== process.env.TASK) continue;
       await Promise.all(
