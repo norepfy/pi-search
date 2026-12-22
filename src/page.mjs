@@ -76,7 +76,12 @@ async function github(url, signal) {
   let args;
   if (!kind) args = ["repo", "view", slug];
   else if (["issues", "pull"].includes(kind) && /^\d+$/.test(num))
-    args = [kind === "issues" ? "issue" : "pr", "view", num, "-R", slug, "--comments"];
+    // With piped stdout, --comments alone omits the original post.
+    args = [
+      kind === "issues" ? "issue" : "pr", "view", num, "-R", slug,
+      "--json", "title,author,state,body,comments",
+      "--jq", '[.title, ("@" + .author.login + " · " + .state), .body, (.comments[] | "@" + .author.login + ": " + .body)] | join("\\n")',
+    ];
   else throw Error();
   return (
     await promisify(execFile)("gh", args, {
