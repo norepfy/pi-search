@@ -10,10 +10,10 @@ import { mcpContent, request } from "./search.mjs";
 
 export const readers = {
   http: "HTTP · Direct",
-  gh: "GitHub · gh",
   "exa-mcp": "Exa MCP · sends URL",
   jina: "Jina Reader · sends URL",
   keenable: "Keenable Fetch · sends URL",
+  gh: "GitHub · gh",
 };
 
 // Local credential lookup only. No network validation or token in the parent process.

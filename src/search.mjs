@@ -3,13 +3,13 @@ import { sessionCache } from "./cache.mjs";
 export const anonymousSources = Object.freeze(["exa-mcp", "parallel-mcp", "keenable"]);
 
 export const searches = {
+  "exa-lite": "Exa Lite",
+  parallel: "Parallel Fast",
+  "keenable-api": "Keenable API",
   "exa-mcp": "Exa MCP",
   "parallel-mcp": "Parallel MCP",
   keenable: "Keenable · anonymous",
-  "keenable-api": "Keenable API",
-  "exa-lite": "Exa Lite",
   perplexity: "Perplexity Fast",
-  parallel: "Parallel Fast",
   brave: "Brave LLM Context",
   deepseek: "DeepSeek",
   codex: "OpenAI · Codex subscription",

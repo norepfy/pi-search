@@ -62,34 +62,69 @@ def run(folder):
         shutil.copy(root / "src/settings.mjs", ext / "src")
         command("/reload", "Reloaded keybindings")
         menu = command("/scoped-search", "Esc Cancel")
-        assert menu.index("[1] Exa MCP") < menu.index("[ ] Exa Lite") < menu.index("[ ] Keenable API")
+        assert menu.index("[ ] Exa Lite") < menu.index("[ ] Parallel Fast") < menu.index("[ ] Keenable API")
+        assert menu.index("[ ] Keenable API") < menu.index("[1] Exa MCP") < menu.index("[2] Parallel MCP")
         assert "j/k Select" in menu and "J/K Reorder" in menu
-        expect("› [2] Parallel MCP", b"j")
-        expect("› [1] Exa MCP", b"k")
-        expect("› [2] Parallel MCP", b"\x1b[B")
-        expect("› [1] Exa MCP", b"\x1b[A")
+        expect("› [1] Exa Lite", b" ")
+        expect("› [ ] Exa Lite", b" ")
+        expect("› [ ] Parallel Fast", b"j")
+        expect("› [ ] Exa Lite", b"k")
+        expect("› [ ] Parallel Fast", b"\x1b[B")
+        expect("› [ ] Keenable API", b"j")
+        expect("› [1] Exa MCP", b"j")
         expect("› [2] Exa MCP", b"J")
         expect("› [1] Exa MCP", b"K")
         expect("› [2] Exa MCP", b"\x1b[1;2B")
         expect("› [1] Exa MCP", b"\x1b[1;2A")
         expect("› [2] Exa MCP", b"J")
+        expect("› [ ] Exa MCP", b" ")
+        expect("› [2] Keenable · anonymous", b"j")
+        expect("› [ ] Exa MCP", b"\x1b[A")
         expect("Local PDF (HTTP): On", b"\t")
         expect("Local PDF (HTTP): Off", b"p")
-        expect("› [2] HTTP", b"\x1b[1;2B")
+        expect("› [ ] Exa MCP", b"j")
+        # Reorder a disabled reader, then disable the previous first reader.
+        expect("› [ ] Exa MCP", b"J")
+        expect("› [2] Jina Reader", b"k")
+        expect("› [1] HTTP", b"k")
+        expect("› [ ] HTTP", b" ")
         expect("Saved:", b"\r")
         path = agent / "pi-search.json"
         saved = json.loads(path.read_text())
-        assert saved["search"] == ["parallel-mcp", "exa-mcp", "keenable"]
-        assert saved["read"] == ["jina", "http", "keenable"]
+        assert saved["search"] == ["parallel-mcp", "keenable"]
+        assert saved["read"] == ["jina", "keenable"]
+        assert saved["menuOrder"]["search"][3:6] == ["parallel-mcp", "exa-mcp", "keenable"]
+        assert saved["menuOrder"]["read"] == ["http", "jina", "exa-mcp", "keenable", "gh"]
         assert saved["localPdf"] is False
-        assert "[1] Parallel MCP" in command("/scoped-search", "Esc Cancel")
-        expect("› [2] Parallel MCP", b"J")
+        menu = command("/scoped-search", "Esc Cancel")
+        assert menu.index("[1] Parallel MCP") < menu.index("[ ] Exa MCP") < menu.index("[2] Keenable · anonymous")
+        for row in ("[ ] Parallel Fast", "[ ] Keenable API", "[1] Parallel MCP", "[ ] Exa MCP"):
+            expect("› " + row, b"j")
+        expect("› [2] Exa MCP", b" ")
+        read = expect("Local PDF (HTTP): Off", b"\t")
+        assert read.index("[ ] HTTP") < read.index("[1] Jina") < read.index("[ ] Exa MCP")
+        expect("› [1] HTTP", b" ")
+        # Pi may coalesce identical notifications on consecutive saves.
+        os.write(fd, b"\r")
+        end = time.monotonic() + 3
+        while json.loads(path.read_text()) == saved and time.monotonic() < end:
+            time.sleep(0.02)
+        saved = json.loads(path.read_text())
+        assert saved["search"] == ["parallel-mcp", "exa-mcp", "keenable"]
+        assert saved["read"] == ["http", "jina", "keenable"]
+        # Explicit JSON takes precedence over display metadata, including empty scopes.
+        saved["search"] = ["keenable", "exa-mcp"]
+        saved["read"] = []
+        path.write_text(json.dumps(saved))
+        menu = command("/scoped-search", "Esc Cancel")
+        assert menu.index("[1] Keenable · anonymous") < menu.index("[2] Exa MCP")
+        expect("› [1] Exa Lite", b" ")
         expect("Local PDF (HTTP): Off", b"\t")
         expect("Local PDF (HTTP): On", b"p")
         os.write(fd, b"\x1b")
         time.sleep(0.35)
         assert json.loads(path.read_text()) == saved
-        print("PASS: Pi reload, selection and Shift reorder, save, reopen and cancel")
+        print("PASS: Pi reload, stable toggles, reorder, save, reopen, manual priorities and cancel")
     finally:
         os.close(fd)
         try:
