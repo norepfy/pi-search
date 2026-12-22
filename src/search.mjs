@@ -1,11 +1,11 @@
 import { sessionCache } from "./cache.mjs";
 
-export const anonymousSources = Object.freeze(["keenable", "exa-mcp", "parallel-mcp"]);
+export const anonymousSources = Object.freeze(["exa-mcp", "parallel-mcp", "keenable"]);
 
 export const searches = {
-  keenable: "Keenable · anonymous",
   "exa-mcp": "Exa MCP",
   "parallel-mcp": "Parallel MCP",
+  keenable: "Keenable · anonymous",
   "keenable-api": "Keenable API",
   "exa-lite": "Exa Lite",
   perplexity: "Perplexity Fast",

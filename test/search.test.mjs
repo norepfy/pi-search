@@ -14,11 +14,13 @@ test("scopes persist, including disabled-all; malformed settings cannot enable d
   const dir = mkdtempSync(join(tmpdir(), "pi-search-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "settings.json");
-  assert.deepEqual(load(path).search, ["keenable", "exa-mcp", "parallel-mcp"]);
+  assert.deepEqual(load(path).search, ["exa-mcp", "parallel-mcp", "keenable"]);
   assert.equal(load(path).width, "auto");
   assert.deepEqual(load(path).read, ["http", "jina", "keenable"]);
   save(path, { read: ["http"] });
   assert.deepEqual(load(path).read, ["http"]);
+  save(path, { search: config.search });
+  assert.deepEqual(load(path).search, config.search);
   save(path, { search: ["keenable"], width: 1 });
   assert.deepEqual(load(path).search, ["keenable"]);
   assert.equal(load(path).width, 1);

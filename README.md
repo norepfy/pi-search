@@ -6,7 +6,7 @@
 
 Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低优先级。数字表示调用顺序。p 切换并行模式（Auto / 1 / 2 / 3）。Enter 保存，Esc 取消。下一次工具调用生效，已发出的请求不会撤回。
 
-无需配置。默认启用三个免密钥搜索源：Keenable → Exa MCP → Parallel MCP；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
+无需配置。默认启用三个免密钥搜索源：Exa MCP → Parallel MCP → Keenable（[排序依据](bench/providers.md)）；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
 
 默认 `width: "auto"`。普通查询只访问首选源；失败、限流、超时或没有有效链接时按序回退。需要交叉检查时，Agent 可在单次 search 中传 `sources: 2` 或 `3`，并行查询相邻的免密钥源。每批都无可用链接才继续回退。多个关键词和多个来源是两个维度：两条查询各用两个来源，首批最多四次请求。结果按来源轮流取不同 URL，不保证每个来源都有独立证据。
 
@@ -18,7 +18,7 @@ Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低�
 
 ```json
 {
-  "search": ["keenable", "exa-mcp", "parallel-mcp"],
+  "search": ["exa-mcp", "parallel-mcp", "keenable"],
   "width": 2,
   "read": ["gh", "http", "jina"],
   "maxChars": 6000
@@ -29,7 +29,7 @@ Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低�
 
 同一会话内，匿名搜索（keenable、exa-mcp、parallel-mcp）按来源、查询原文（去掉首尾空白）和请求条数合并并发请求，成功结果最多暂存 16 条、30 秒。限流（HTTP 429）后优先遵循 Retry-After（最多暂停 60 秒，未指定时 5 秒），期间仍可用已有结果，否则按当前配置回退。带密钥和订阅的搜索不参与复用。并发读取同一公开 HTTP 页面只下载一次，各自按锚点或关键词提取；搜索摘要不替代正文。
 
-搜索 ID：keenable、exa-mcp、parallel-mcp、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex、openai。菜单只在本地检查配置，不会发出验证请求。已配置不代表授权有效、有余额或模型可用。
+搜索 ID：exa-mcp、parallel-mcp、keenable、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex、openai。菜单只在本地检查配置，不会发出验证请求。已配置不代表授权有效、有余额或模型可用。
 
 密钥来自显式 apiKeys（键为小写服务商名，如 exa，值为密钥本身）或标准环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY。推荐环境变量。OpenAI 和 DeepSeek 也可使用 Pi 同名 API Key。
 
