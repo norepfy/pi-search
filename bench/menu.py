@@ -14,7 +14,7 @@ import time
 root = Path(__file__).resolve().parents[1]
 
 
-def run(folder):
+def run(folder, upgrade):
     ext = folder / "extension"
     agent = folder / "agent"
     agent.mkdir()
@@ -24,7 +24,10 @@ def run(folder):
     shutil.copy(root / "package.json", ext)
     # Warm Pi's module cache with the release before menuRows was introduced.
     for name in ("index.ts", "src/settings.mjs"):
-        (ext / name).write_bytes(subprocess.check_output(["git", "show", "c4ed9d5:" + name], cwd=root))
+        if upgrade:
+            (ext / name).write_bytes(subprocess.check_output(["git", "show", "c4ed9d5:" + name], cwd=root))
+        else:
+            shutil.copy(root / name, ext / name)
 
     pid, fd = pty.fork()
     if pid == 0:
@@ -97,6 +100,9 @@ def run(folder):
         assert saved["menuOrder"]["search"][3:6] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["menuOrder"]["read"] == ["http", "jina", "exa-mcp", "keenable", "gh"]
         assert saved["width"] == 1
+        # Pi may retain the pre-upgrade .mjs exports until the process restarts.
+        if not upgrade:
+            assert "maxChars" not in saved
         menu = command("/scoped-search", "Esc Cancel")
         assert menu.index("[1] Parallel MCP") < menu.index("[ ] Exa MCP") < menu.index("[2] Keenable · anonymous")
         for row in ("[ ] Parallel Fast", "[ ] Keenable API", "[1] Parallel MCP", "[ ] Exa MCP"):
@@ -135,5 +141,6 @@ def run(folder):
         os.waitpid(pid, 0)
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    run(Path(tmp))
+for upgrade in (True, False):
+    with tempfile.TemporaryDirectory() as tmp:
+        run(Path(tmp), upgrade)

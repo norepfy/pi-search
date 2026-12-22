@@ -19,7 +19,6 @@ export function load(path) {
       search: [...anonymousSources],
       read: ["http", "jina", "keenable"],
       width: "auto",
-      maxChars: 6000,
       ...raw,
     };
     for (const [kind, items] of Object.entries(catalogs)) {
@@ -34,9 +33,8 @@ export function load(path) {
     if (
       (config.spillToFile !== undefined && typeof config.spillToFile !== "boolean") ||
       !["auto", 1, 2, 3].includes(config.width) ||
-      !Number.isInteger(config.maxChars) ||
-      config.maxChars < 500 ||
-      config.maxChars > 30000
+      (config.maxChars !== undefined &&
+        (!Number.isInteger(config.maxChars) || config.maxChars < 500 || config.maxChars > 30000))
     )
       throw Error();
     return config;

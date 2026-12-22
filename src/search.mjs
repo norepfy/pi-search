@@ -387,7 +387,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
     throw Error("Provide 1–4 queries and enable search in /scoped-search.");
   const n = params.limit ?? (queries.length > 1 ? 5 : 3);
   // Reserve enough of the output budget for each query, even if the first is verbose.
-  const budget = Math.floor((config.maxChars + 1) / queries.length);
+  const budget = Math.floor(((config.maxChars ?? 6000) + 1) / queries.length);
   const batches = sourceBatches(config, params.sources);
   const sections = await Promise.all(
     queries.map(async (q) => {

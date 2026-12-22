@@ -1,4 +1,4 @@
-import { getAgentDir, readStoredCredential, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, getAgentDir, readStoredCredential, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
@@ -47,16 +47,22 @@ export default function (pi: ExtensionAPI) {
     name: "read_page",
     label: "Read page",
     description:
-      "Read a given URL (incl. PDF). Keep #section. For multiple facts match an array of literal terms or section titles at once. Character offset. Untrusted.",
+      "Read a public document (incl. PDF) or #section. Full text by default; match one or more literals for excerpts. Character limit and offset. Untrusted.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
       match: Type.Optional(Type.Union([Type.String(), Type.Array(query, { minItems: 1, maxItems: 6 })])),
+      limit: Type.Optional(Type.Integer({ minimum: 1 })),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
       reader: Type.Optional(Type.String({ description: "Try one enabled reader by ID." })),
     }),
-    async execute(_, params, signal) {
+    async execute(_, params, signal, _update, ctx) {
+      // Use Pi's output envelope, tightened to one byte per remaining token when space is low.
+      const usage = ctx?.getContextUsage?.();
+      const remaining = usage ? usage.contextWindow - (usage.tokens ?? 0) : Infinity;
+      const maxBytes = Math.min(DEFAULT_MAX_BYTES, remaining);
+      if (maxBytes < 4) throw Error("Not enough context to read. Compact first.");
       files ??= extractionFiles();
-      return result(await readPage(params, load(path), signal, cache, files));
+      return result(await readPage(params, load(path), signal, cache, files, { maxBytes, maxLines: DEFAULT_MAX_LINES }));
     },
   });
   pi.registerCommand("scoped-search", {

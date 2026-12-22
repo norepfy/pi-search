@@ -5,7 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
-import { numericEdge } from "./boundary.mjs";
+import { numericEdge, pageWindow } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
 import { mcpContent, request } from "./search.mjs";
 
@@ -377,7 +377,11 @@ function matchingText(text, terms, limit, seen, paged) {
   return [excerpts(text, first), excerpts(text, rest)];
 }
 
-export async function readPage({ url: value, match, offset = 0, reader }, config, parent, cache, files) {
+export async function readPage({ url: value, match, offset = 0, reader, limit }, config, parent, cache, files, output) {
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+    throw Error("limit must be a positive integer");
+  const ceiling = config.maxChars ?? Infinity;
+  const size = Math.min(limit ?? Infinity, ceiling);
   if (reader !== undefined && !config.read.includes(reader))
     throw Error("Reader not enabled. Check /scoped-search.");
   if (Array.isArray(match)) {
@@ -407,7 +411,7 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
       parent?.throwIfAborted();
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
-      let text, extracted, pdf;
+      let text, extracted, pdf, plain;
       // A unique HTML definition may narrow a single query, never a batch.
       const focus = { match: multi ? undefined : match, section: false };
       try {
@@ -416,7 +420,10 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
           const page = cache && !git ? await cache(url, signal, policy) : await direct(url, signal, 0, policy);
           if (reader && id !== reader) continue;
           if (page.pdf) pdf = page.pdf;
-          else text = await selection(page, local.hash, focus);
+          else {
+            plain = typeof page === "string";
+            text = await selection(page, local.hash, focus);
+          }
         }
         if (id === "gh") text = await github(url, signal);
         if (id === "exa-mcp") {
@@ -453,17 +460,15 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
       }
       const seen = new Set();
       const select = (part) => {
+        if (plain && !literals.length) return [part];
         const normalized = part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g,
           multi && !pdf ? (s) => s.indexOf("\n") !== s.lastIndexOf("\n") ? "\n\n" : "\n" : "\n");
-        if (!literals.length || (focus.section && normalized.length <= config.maxChars)) return [normalized];
-        return matchingText(normalized, literals, config.maxChars, seen, !!pdf);
+        if (!literals.length || (focus.section && !local.hash && normalized.length <= ceiling)) return [normalized];
+        return matchingText(normalized, literals, ceiling, seen, !!pdf);
       };
       const view = pdf && pdfView(pdf, local.hash, select, offset);
       text = view ? view.text : select(extracted).filter(Boolean).join(gap);
-      // If a number itself exceeds a caller's slice, exact offsets take priority.
-      const edge = (at) => numericEdge(text, at, false, config.maxChars);
-      const start = edge(offset);
-      const next = edge(start + config.maxChars);
+      const { start, next } = pageWindow(text, offset, size, output);
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);
       const hosted = id !== "http" && id !== "gh";
@@ -479,7 +484,8 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
         !restricted &&
         policy.ttl &&
         !focus.shell &&
-        (extracted.length > config.maxChars || !text)
+        (!text || text.length > next || extracted.length > size ||
+          (output && Buffer.byteLength(extracted) > output.maxBytes))
       ) {
         parent?.throwIfAborted();
         const path = await files.save(view ? view.file() : extracted);
