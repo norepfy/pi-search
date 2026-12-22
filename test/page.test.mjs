@@ -17,6 +17,16 @@ test("keep the real article, not hidden widgets, navigation or shadow CSS", asyn
   assert.doesNotMatch(text, /noise|shell|menu|discard|ads/);
 });
 
+test("compact HTML keeps table rows and columns distinct without splitting inline symbols", async () => {
+  const html = '<main><section id="history"><h2>API.<code>run</code></h2><table>' +
+    '<tr><th>Version</th><th>Change</th></tr><tr><td>v3.0</td><td>Stable</td></tr>' +
+    '<tr><td>v2.1</td><td>Preview</td></tr></table></section></main>';
+  for (const hash of ["", "#history"]) {
+    const text = await extract(html, hash);
+    assert.match(text, /API\.run\s+Version\s+Change\s+v3\.0\s+Stable\s+v2\.1\s+Preview/);
+  }
+});
+
 test("a deep link selects a complete definition, including late details", async () => {
   const html =
     '<html><body><main><p>other</p><dl><dt id="lib.walk">walk()</dt><dd>' +

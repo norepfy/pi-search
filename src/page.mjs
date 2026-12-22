@@ -97,6 +97,11 @@ export async function extract(text, fragment = "", focus = {}) {
   const { document } = parseHTML(text);
   for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
     node.remove();
+  // textContent omits cell and block boundaries when HTML is minified.
+  for (const cell of document.querySelectorAll("th + th, td + td, th + td, td + th")) cell.before(" ");
+  // Optional closing tags can leave adjacent rows nested in the parser.
+  for (const row of document.querySelectorAll("tr, summary")) row.before("\n");
+  for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
   const main = document.querySelector("main, [role=main]");
   let target;
   try {
