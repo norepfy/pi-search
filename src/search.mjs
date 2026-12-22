@@ -1,0 +1,262 @@
+export const searches = {
+  keenable: "Keenable · anonymous",
+  "exa-mcp": "Exa MCP",
+  "parallel-mcp": "Parallel MCP",
+  "keenable-api": "Keenable · API key",
+  "exa-lite": "Exa Lite · API key",
+  perplexity: "Perplexity Fast · API key",
+  parallel: "Parallel Fast · API key",
+  brave: "Brave LLM Context · API key",
+  deepseek: "DeepSeek · API key",
+  codex: "OpenAI · Codex subscription",
+};
+
+export async function request(url, signal, body, headers = {}, raw = false) {
+  const r = await fetch(url, {
+    signal,
+    redirect: "error",
+    headers: {
+      ...(body && { "content-type": "application/json" }),
+      ...headers,
+    },
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
+  });
+  if (!r.ok) {
+    await r.body?.cancel();
+    throw Error("HTTP " + r.status);
+  }
+  let text = "",
+    size = 0;
+  const decoder = new TextDecoder();
+  for await (const bytes of r.body) {
+    if ((size += bytes.length) > 4000000) throw Error("Too large");
+    text += decoder.decode(bytes, { stream: true });
+  }
+  text += decoder.decode();
+  return raw ? text : JSON.parse(text);
+}
+
+function events(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((s) => s.startsWith("data:") && !s.includes("[DONE]"))
+    .map((s) => JSON.parse(s.slice(5)));
+}
+
+async function mcp(endpoint, name, args, signal) {
+  const data = await request(
+    endpoint,
+    signal,
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+    { accept: "application/json, text/event-stream" },
+    true,
+  );
+  const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))?.result;
+  if (!result || result.isError) throw Error("MCP failure");
+  return result.content.flatMap(({ text = "" }) => {
+    if (text.trim().startsWith("{")) return JSON.parse(text).results ?? [];
+    return text.split(/(?=^Title: )/m).map((block) => ({
+      url: block.match(/^URL: (.+)/m)?.[1]?.trim(),
+      title: block.match(/^Title: (.+)/m)?.[1],
+      snippet: block.split(/\n(?:Text|Highlights):\s*/)[1],
+    }));
+  });
+}
+
+// Only use Pi's Codex subscription. Never substitute an OpenAI API key.
+async function codex(query, ctx, signal) {
+  const token = await ctx.modelRegistry.getApiKeyForProvider("openai-codex");
+  if (!token?.includes(".")) throw Error("Missing subscription");
+  const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
+  const account = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+  if (!account) throw Error("Missing subscription");
+  const stream = await request(
+    "https://chatgpt.com/backend-api/codex/responses",
+    signal,
+    {
+      model: ctx.model?.provider === "openai-codex" ? ctx.model.id : "gpt-5.4",
+      store: false,
+      stream: true,
+      instructions: "Search the web. Return a brief summary with citations.",
+      input: [{ role: "user", content: [{ type: "input_text", text: query }] }],
+      tools: [{ type: "web_search" }],
+      tool_choice: "required",
+      include: ["web_search_call.action.sources"],
+    },
+    { authorization: "Bearer " + token, "chatgpt-account-id": account, accept: "text/event-stream" },
+    true,
+  );
+  const output = events(stream).find((e) => e.type === "response.completed")?.response.output ?? [];
+  return output
+    .flatMap((i) => i.content ?? [])
+    .flatMap((part) =>
+      (part.annotations ?? [])
+        .filter((a) => a.type === "url_citation")
+        .map((a) => ({ ...a, snippet: part.text.slice(Math.max(0, a.start_index - 250), a.start_index) })),
+    );
+}
+
+export async function lookup(id, query, n, config, ctx, signal) {
+  const provider = id.split("-")[0];
+  const key = async () => {
+    const value =
+      config.apiKeys?.[provider] ??
+      process.env[provider.toUpperCase() + "_API_KEY"] ??
+      (id === "deepseek" ? await ctx.modelRegistry.getApiKeyForProvider("deepseek") : undefined);
+    if (!value) throw Error("Missing key");
+    return value;
+  };
+  const bearer = async () => ({ authorization: "Bearer " + (await key()) });
+  const xkey = async () => ({ "x-api-key": await key() });
+  switch (id) {
+    case "exa-mcp":
+      return mcp("https://mcp.exa.ai/mcp", "web_search_exa", { query, numResults: n }, signal);
+    case "parallel-mcp":
+      return mcp(
+        "https://search.parallel.ai/mcp",
+        "web_search",
+        { objective: query, search_queries: [query] },
+        signal,
+      );
+    case "codex":
+      return codex(query, ctx, signal);
+    case "brave": {
+      const data = await request(
+        "https://api.search.brave.com/res/v1/llm/context",
+        signal,
+        { q: query, count: n },
+        { "x-subscription-token": await key() },
+      );
+      return data.grounding?.generic;
+    }
+    case "keenable":
+    case "keenable-api":
+      return (
+        await request(
+          "https://api.keenable.ai/v1/search" + (id === "keenable" ? "/public" : ""),
+          signal,
+          { query, max_results: n, snippet_max_length: 600 },
+          { "X-Keenable-Title": "pi-search", ...(id === "keenable" ? {} : await xkey()) },
+        )
+      ).results;
+    case "exa-lite":
+      return (
+        await request(
+          "https://api.exa.ai/search",
+          signal,
+          { query, type: "lite", numResults: n, contents: { highlights: { maxCharacters: 600 } } },
+          await xkey(),
+        )
+      ).results;
+    case "parallel":
+      return (
+        await request(
+          "https://api.parallel.ai/v1/search",
+          signal,
+          { objective: query, search_queries: [query], mode: "fast", max_results: n },
+          await xkey(),
+        )
+      ).results;
+    case "perplexity":
+      return (
+        await request(
+          "https://api.perplexity.ai/search",
+          signal,
+          { query, max_results: n, search_type: "fast" },
+          await bearer(),
+        )
+      ).results;
+    case "deepseek":
+      return (
+        await request("https://api.deepseek.com/v1/tools/search", signal, { query, count: n }, await bearer())
+      ).results;
+  }
+}
+
+const clean = (s, n) =>
+  String(s ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, n);
+function hits(rows, n) {
+  return rows
+    .filter((r) => {
+      if (!/^https?:\/\/\S+$/i.test(r?.url) || !URL.canParse(r.url)) return false;
+      const u = new URL(r.url);
+      return !u.username && !u.password;
+    })
+    .slice(0, n)
+    .map((r) => ({
+      url: r.url,
+      title: clean(r.title, 130),
+      snippet: clean(
+        r.snippet || r.highlights || r.excerpts || r.snippets || r.description || r.summary || r.content || r.text,
+        360,
+      ),
+    }));
+}
+
+export async function search(params, config, ctx, signal, run = lookup) {
+  const queries = [
+    ...new Set(
+      [params.query]
+        .flat()
+        .map((q) => q.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!queries.length || queries.length > 4 || !config.search.length)
+    throw Error("Provide 1–4 queries and enable search in /scoped-search.");
+  const n = params.limit ?? 5;
+  // Reserve enough of the output budget for each query, even if the first is verbose.
+  const budget = Math.floor((config.maxChars + 1) / queries.length);
+  const sections = await Promise.all(
+    queries.map(async (q) => {
+      const failures = [];
+      for (let i = 0; i < config.search.length; i += config.width) {
+        signal?.throwIfAborted();
+        const batch = config.search.slice(i, i + config.width);
+        const groups = await Promise.all(
+          batch.map(async (id) => {
+            const timeout = AbortSignal.timeout(id === "codex" ? 60000 : 10000);
+            try {
+              const rows = hits(
+                await run(id, q, n, config, ctx, signal ? AbortSignal.any([signal, timeout]) : timeout),
+                n,
+              );
+              if (rows.length) return rows.map((r) => ({ ...r, id }));
+              failures.push(id + ": empty");
+            } catch (e) {
+              signal?.throwIfAborted();
+              const reason = /^(HTTP \d{3}|Missing key|Missing subscription)$/.test(e.message)
+                ? e.message
+                : timeout.aborted
+                  ? "timeout"
+                  : "failed";
+              failures.push(id + ": " + reason);
+            }
+            return [];
+          }),
+        );
+        const seen = new Set(),
+          lines = [];
+        for (let j = 0; j < n; j++)
+          for (const group of groups) {
+            const r = group[j];
+            if (!r || seen.has(r.url) || lines.length >= n) continue;
+            seen.add(r.url);
+            lines.push("[" + r.id + "] " + r.title + "\n" + r.url + "\n" + r.snippet);
+          }
+        if (lines.length) return lines.join("\n");
+      }
+      return failures.join("; ");
+    }),
+  );
+  return sections
+    .map((s, i) => clip((sections.length > 1 ? "#" + (i + 1) + "\n" : "") + s, budget - 1))
+    .join("\n");
+}
+
+export function clip(text, n) {
+  return text.length <= n ? text : text.slice(0, n - 1) + "…";
+}
