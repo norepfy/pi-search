@@ -71,6 +71,32 @@ const tasks = [
     /nodejs\.org/,
   ],
 ];
+const holdout = [
+  [
+    "rust",
+    "搜索 Rust 官方发布公告：let-else 语句在哪个稳定版可用？给出版本号、公告日期及链接。",
+    /1\.65\b/,
+    /2022[-年./ ]+11[-月./ ]+0?3|Nov(?:ember)?\.?\s+0?3,? 2022|0?3 Nov(?:ember)? 2022/i,
+    /blog\.rust-lang\.org/,
+  ],
+  [
+    "cache",
+    "Read https://docs.python.org/3/library/functools.html#functools.lru_cache . Give the defaults for maxsize and typed, the version when typed was added, and the name of the API for clearing the cache. Cite the linked documentation.",
+    /128/,
+    /false/i,
+    /3\.3\b/,
+    /cache_clear/,
+    /docs\.python\.org\/3\/library\/functools/,
+  ],
+  [
+    "array",
+    "查阅 https://developer.mozilla.org/zh-CN/docs/Web/JavaScript/Reference/Global_Objects/Array/toSorted ，说明是否修改原数组、稀疏数组中的空槽如何处理、以及这些空槽会不会传给比较函数。附原文链接。",
+    /不(?:会|修改|改变)|保持|原数组不/,
+    /undefined/i,
+    /不会|不传|不调用/,
+    /developer\.mozilla\.org/,
+  ],
+];
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
 if (process.env.BASELINE) entries.previous = resolve(process.env.BASELINE);
@@ -190,7 +216,7 @@ try {
       .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
   );
   for (let r = 1; r <= +rounds; r++)
-    for (const task of tasks.slice(0, +count)) {
+    for (const task of (process.env.SUITE === "holdout" ? holdout : tasks).slice(0, +count)) {
       if (process.env.TASK && task[0] !== process.env.TASK) continue;
       await Promise.all(
         Object.keys(entries)
