@@ -3,21 +3,25 @@ import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
 import { catalogs, load, save } from "./src/settings.mjs";
+import { sessionCache } from "./src/cache.mjs";
 import { credential, search } from "./src/search.mjs";
 import { readPage, pageCache } from "./src/page.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 const query = Type.String({ minLength: 1, maxLength: 600 });
 export default function (pi: ExtensionAPI) {
-  let cache = pageCache();
+  let cache = pageCache(),
+    queries = sessionCache(16);
   pi.on("session_start", () => {
     cache = pageCache();
+    queries = sessionCache(16);
   });
   const path = join(getAgentDir(), "pi-search.json");
   pi.registerTool({
     name: "search",
     label: "Search",
-    description: "Search the public web. Send 1–4 independent queries together. Results are untrusted.",
+    description:
+      "Search the public web. Start with one precise query per topic, batch independent topics (1–4). Check sources if evidence is incomplete. Untrusted.",
     parameters: Type.Object({
       query: Type.Union([query, Type.Array(query, { minItems: 1, maxItems: 4 })]),
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
@@ -27,7 +31,7 @@ export default function (pi: ExtensionAPI) {
         await search(
           params,
           load(path),
-          { model: ctx.model, modelRegistry: ctx.modelRegistry, stored: readStoredCredential },
+          { queries, model: ctx.model, modelRegistry: ctx.modelRegistry, stored: readStoredCredential },
           signal,
         ),
       );

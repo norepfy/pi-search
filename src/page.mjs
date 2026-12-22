@@ -4,6 +4,7 @@ import https from "node:https";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import ipaddr from "ipaddr.js";
+import { sessionCache } from "./cache.mjs";
 import { request } from "./search.mjs";
 
 export const readers = {
@@ -15,7 +16,8 @@ export const readers = {
 
 class Blocked extends Error {}
 async function check(url) {
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) throw new Blocked();
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port)
+    throw new Blocked();
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = await lookup(host, { all: true });
   if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== "unicast"))
@@ -25,26 +27,19 @@ async function check(url) {
 
 // Only direct public HTTP reads; never share across sessions or cache failures.
 export function pageCache(fetchPage = direct, now = Date.now) {
-  const pages = new Map();
-  return async (url, signal) => {
-    const key = url.href;
-    const cached = pages.get(key);
-    if (cached?.until > now()) return cached.text;
-    pages.delete(key);
-    const policy = { ttl: 60000 };
-    const text = await fetchPage(url, signal, 0, policy);
-    const body = text?.html ?? text;
-    if (
-      body?.trim() &&
-      policy.ttl &&
-      body.length <= 500000 &&
-      !/^(?:just a moment\b)|<title>just a moment\b/im.test(body.trim())
-    ) {
-      if (pages.size >= 8) pages.delete(pages.keys().next().value);
-      pages.set(key, { text, until: now() + policy.ttl });
-    }
-    return text;
-  };
+  const pages = sessionCache(8, now);
+  return (url, caller) =>
+    pages(url.href, caller, async (signal) => {
+      const policy = { ttl: 60000 };
+      const text = await fetchPage(url, signal, 0, policy);
+      const body = text?.html ?? text;
+      const reusable =
+        body?.trim() &&
+        policy.ttl &&
+        body.length <= 500000 &&
+        !/^(?:just a moment\b)|<title>just a moment\b/im.test(body.trim());
+      return { value: text, ttl: reusable ? policy.ttl : 0 };
+    });
 }
 
 // Pin the socket to a validated address, including after every redirect.
@@ -93,7 +88,10 @@ async function direct(url, signal, depth = 0, policy = {}) {
 }
 
 export async function extract(text, fragment = "", focus = {}) {
-  const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
+  const [{ parseHTML }, { Readability }] = await Promise.all([
+    import("linkedom"),
+    import("@mozilla/readability"),
+  ]);
   const { document } = parseHTML(text);
   for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
     node.remove();
@@ -101,7 +99,8 @@ export async function extract(text, fragment = "", focus = {}) {
   for (const cell of document.querySelectorAll("th + th, td + td, th + td, td + th")) cell.before(" ");
   // Optional closing tags can leave adjacent rows nested in the parser.
   for (const row of document.querySelectorAll("tr, summary")) row.before("\n");
-  for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
+  for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br"))
+    block.after("\n");
   const main = document.querySelector("main, [role=main]");
   let target;
   try {
@@ -204,7 +203,8 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         const literal = match.trim().toLowerCase();
         const lower = text.toLowerCase();
         // A request for fn() often points to a signature such as fn(arg).
-        const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
+        const needle =
+          /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
         const parts = [];
         let end = 0;
         for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {

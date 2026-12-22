@@ -55,7 +55,8 @@ async function mcp(endpoint, name, args, signal) {
     { accept: "application/json, text/event-stream" },
     true,
   );
-  const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))?.result;
+  const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))
+    ?.result;
   if (!result || result.isError) throw Error("MCP failure");
   return result.content.flatMap(({ text = "" }) => {
     if (text.trim().startsWith("{")) return JSON.parse(text).results ?? [];
@@ -333,10 +334,16 @@ export async function search(params, config, ctx, signal, run = lookup) {
           batch.map(async (id) => {
             const timeout = AbortSignal.timeout(id === "codex" || id === "openai" ? 60000 : 10000);
             try {
-              const rows = hits(
-                await run(id, q, n, config, ctx, signal ? AbortSignal.any([signal, timeout]) : timeout),
-                n,
-              );
+              const caller = signal ? AbortSignal.any([signal, timeout]) : timeout;
+              const fetchHits = async (s) => hits(await run(id, q, n, config, ctx, s), n);
+              const rows =
+                ctx?.queries && ["keenable", "exa-mcp", "parallel-mcp"].includes(id)
+                  ? await ctx.queries(JSON.stringify([id, q, n]), caller, async (s) => {
+                      const value = await fetchHits(s);
+                      const reuse = value.length && value.every((r) => r.url.length <= 2048);
+                      return { value, ttl: reuse ? 30000 : 0 };
+                    })
+                  : await fetchHits(caller);
               if (rows.length) return rows.map((r) => ({ ...r, id }));
               failures.push(id + ": empty");
             } catch (e) {
