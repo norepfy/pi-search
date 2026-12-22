@@ -234,7 +234,10 @@ const research = [
     /github\.com\/pypa\/pip|pip\.pypa\.io/,
   ],
 ];
-const final = process.env.SUITE === "acceptance" ? await import("./bench/acceptance.mjs") : null;
+const comparison = process.env.SUITE === "comparison";
+const defaults = comparison && process.env.PROFILE === "keyless";
+const final = comparison ? await import("./bench/comparison.mjs")
+  : process.env.SUITE === "acceptance" ? await import("./bench/acceptance.mjs") : null;
 const researchMode = process.env.SUITE === "research" || !!final;
 const readers = process.env.SUITE === "reading" || researchMode;
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
@@ -256,28 +259,33 @@ async function run(arm, task, round) {
     compaction: { enabled: false },
     retry: { provider: { maxRetries: 0 } },
   });
-  json("pi-search", {
-    search: ["keenable"],
-    ...(final ? { read: ["http", "jina"] } : readers ? {} : { read: ["gh", "http"] }),
-  });
   if (final) mkdirSync(join(cwd, "scratch"));
-  json("web-search", {
-    searchProvider: "keenable",
-    webSearch: { allowedProviders: ["keenable"] },
-    fetchRouting: readers
-      ? { providers: ["http", "jina"], allowRemoteHostedProviders: true }
-      : { providers: ["http"] },
-  });
-  mkdirSync(join(cwd, "pi-web-search-lite"));
-  json("pi-web-search-lite/config", {
-    provider: "keenable",
-    apiKeys: { keenable: "anonymous-benchmark" },
-    ...(arm === "lite6k"
-      ? { fetch: { maxCharsPerPage: 6000 } }
-      : readers
-        ? {}
-        : { fetch: { extractors: ["html"] } }),
-  });
+  if (defaults) {
+    // Codex is for the benchmark agent only. Do not let Access reuse it for search.
+    json("web-search", { webSearch: { allowedProviders: ["exa", "parallel-mcp", "keenable", "duckduckgo"] } });
+  } else {
+    json("pi-search", {
+      search: ["keenable"],
+      ...(final ? { read: ["http", "jina"] } : readers ? {} : { read: ["gh", "http"] }),
+    });
+    json("web-search", {
+      searchProvider: "keenable",
+      webSearch: { allowedProviders: ["keenable"] },
+      fetchRouting: readers
+        ? { providers: ["http", "jina"], allowRemoteHostedProviders: true }
+        : { providers: ["http"] },
+    });
+    mkdirSync(join(cwd, "pi-web-search-lite"));
+    json("pi-web-search-lite/config", {
+      provider: "keenable",
+      apiKeys: { keenable: "anonymous-benchmark" },
+      ...(arm === "lite6k"
+        ? { fetch: { maxCharsPerPage: 6000 } }
+        : readers
+          ? {}
+          : { fetch: { extractors: ["html"] } }),
+    });
+  }
   const started = Date.now();
   const child = spawn(
     "pi",
@@ -320,6 +328,10 @@ async function run(arm, task, round) {
   );
   const row = { round, arm, id, model, tokens: 0, cache: 0, out: 0, turns: 0, tools: [], answer: "" };
   const prompts = [prompt].flat();
+  const target = comparison && prompts[0].match(/https?:\/\/[^\s]+/)?.[0]?.split("#")[0];
+  const reads = new Set();
+  if (comparison) row.profile = defaults ? "keyless" : "shared";
+  if (target) row.fetched = false;
   if (final) {
     row.answers = [];
     row.evidence = [];
@@ -345,6 +357,14 @@ async function run(arm, task, round) {
         .map((p) => p.text)
         .join(" ") ?? "";
     if (m.role === "assistant") {
+      if (target) {
+        for (const call of m.content ?? []) {
+          if (!["read_page", "web_fetch", "fetch_content"].includes(call.name)) continue;
+          const args = call.arguments ?? {};
+          if ([args.url, ...[args.urls ?? []].flat()].some(u => u?.split?.("#")[0] === target))
+            reads.add(call.id);
+        }
+      }
       row.turns++;
       row.tokens += m.usage.totalTokens;
       row.cache += m.usage.cacheRead;
@@ -357,6 +377,7 @@ async function run(arm, task, round) {
       }
     }
     if (m.role === "toolResult") {
+      if (target && !m.isError && reads.has(m.toolCallId)) row.fetched = true;
       if (final && !m.isError && m.toolName !== "web_enable") {
         const normalized = final.normalize(text);
         checks.forEach((check, i) => {
@@ -378,6 +399,7 @@ async function run(arm, task, round) {
   if (final) row.answer = row.answers.join("\n");
   row.pass =
     (!final || row.answers.length === prompts.length) &&
+    row.fetched !== false &&
     !row.exit &&
     !row.stop &&
     row.tools.some((t) => !t.error && t.name !== "web_enable") &&
@@ -385,21 +407,24 @@ async function run(arm, task, round) {
   console.log(JSON.stringify(row));
 }
 try {
-  cpSync(resolve(lite, "src"), join(root, "lite"), { recursive: true });
-  // Lite 0.16.0 only supports keyed Keenable; redirect its transport to the same public endpoint.
-  const file = join(root, "lite/providers/keenable.ts");
-  const before = readFileSync(file, "utf8");
-  if (!before.includes("/v1/search`") || !before.includes('"x-api-key": runtime.apiKey'))
-    throw Error("Expected Lite 0.16.0");
-  writeFileSync(
-    file,
-    before
-      .replace("/v1/search`", "/v1/search/public`")
-      .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
-  );
+  if (defaults) entries.lite = resolve(lite, "src/index.ts");
+  else {
+    cpSync(resolve(lite, "src"), join(root, "lite"), { recursive: true });
+    // Lite 0.16.0 only supports keyed Keenable; redirect its transport to the same public endpoint.
+    const file = join(root, "lite/providers/keenable.ts");
+    const before = readFileSync(file, "utf8");
+    if (!before.includes("/v1/search`") || !before.includes('"x-api-key": runtime.apiKey'))
+      throw Error("Expected Lite 0.16.0");
+    writeFileSync(
+      file,
+      before
+        .replace("/v1/search`", "/v1/search/public`")
+        .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
+    );
+  }
   for (let r = 1; r <= +rounds; r++)
     for (const task of (final
-      ? final.tasks
+      ? defaults ? final.tasks.toReversed() : final.tasks
       : researchMode
         ? research
         : readers
