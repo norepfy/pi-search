@@ -191,8 +191,8 @@ function hits(rows, n) {
       title: clean(r.title, 130),
       snippet: clean(
         r.snippet || r.highlights || r.excerpts || r.snippets || r.description || r.summary || r.content || r.text,
-        360,
-      ),
+        4096,
+      ).replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1"),
     }));
 }
 
@@ -245,19 +245,8 @@ export async function search(params, config, ctx, signal, run = lookup) {
             const r = group[j];
             if (!r || seen.has(r.url) || lines.length >= n) continue;
             seen.add(r.url);
-            lines.push(
-              "[" +
-                r.id +
-                "] " +
-                r.title +
-                "\n" +
-                r.url +
-                "\n" +
-                clip(
-                  r.snippet.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1"),
-                  lines.length ? 230 : 330,
-                ),
-            );
+            const snippet = clip(r.snippet, lines.length ? 230 : 330);
+            lines.push(`[${r.id}] ${r.title}\n${r.url}\n${snippet}`);
           }
         if (lines.length) return lines.join("\n");
       }
