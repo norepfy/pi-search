@@ -4,6 +4,7 @@ const rows = readFileSync(process.argv[2] ?? new URL("./acceptance.jsonl", impor
   .trim()
   .split("\n")
   .map(JSON.parse);
+if (new Set(rows.map((r) => r.profile)).size !== 1) throw Error("Summarize one profile at a time");
 const ok = (r) => r.review?.pass ?? r.pass;
 const runKey = (r) => r.id + "-" + r.round;
 const middle = (a) => {
@@ -33,10 +34,10 @@ function report(label, group) {
         turns: sum("turns"),
         calls: sum("calls"),
         requests: sum("requests"),
-        perOK: Math.round(sum("tokens") / n),
-        roundsPerOK: precision(sum("turns") / n),
-        requestsPerOK: precision(sum("requests") / n),
-        secPerOK: precision(sum("ms") / 1000 / n),
+        perOK: n ? Math.round(sum("tokens") / n) : null,
+        roundsPerOK: n ? precision(sum("turns") / n) : null,
+        requestsPerOK: n ? precision(sum("requests") / n) : null,
+        secPerOK: n ? precision(sum("ms") / 1000 / n) : null,
         meanSec: precision(sum("ms") / 1000 / a.length),
         medianSec: precision(middle(a.map((r) => r.ms)) / 1000),
       };
@@ -54,11 +55,19 @@ report(
     .filter((g) => g.length === 3 && !g.some((r) => r.stop === "timeout"))
     .flat(),
 );
-const groups = {
-  discovery: ["retire", "housing", "workers", "msft", "versions2", "climate"],
-  html: ["vec", "sql", "csv"],
-  pdf: ["brk", "catl", "fed"],
-};
+const groups = rows[0].profile
+  ? {
+      discovery: ["ev", "ecb", "languages", "bepi"],
+      documents: ["temp", "robots", "express", "vite"],
+      pdf: ["bank", "cash"],
+      followups: ["temp", "bank"],
+      "Excluding PDFs": ["ev", "ecb", "languages", "bepi", "temp", "robots", "express", "vite"],
+    }
+  : {
+      discovery: ["retire", "housing", "workers", "msft", "versions2", "climate"],
+      html: ["vec", "sql", "csv"],
+      pdf: ["brk", "catl", "fed"],
+    };
 for (const [key, ids] of Object.entries(groups))
   report(
     key,
