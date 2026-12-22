@@ -266,6 +266,7 @@ function excerpt(raw, query, limit) {
   const plain = clean(text, 4096);
   if (plain.length <= limit) return plain;
   const lines = text
+    .replace(/^`{3,}[\w-]*[ \t]*$/gm, "")
     .split(/\n+|(?<=[.!?。！？])\s+/u)
     .map((s) => s.trim())
     .filter(Boolean);
@@ -276,7 +277,7 @@ function excerpt(raw, query, limit) {
       return { i, line, score };
     })
     .sort((a, b) => b.score - a.score);
-  if (!ranked[0]?.score || lines.length === 1) return clip(plain, limit);
+  if (!ranked[0]?.score || lines.length === 1) return clip(plain, Math.min(limit, 330));
   const chosen = new Set();
   let left = limit;
   for (const { line, i } of ranked) {
@@ -407,7 +408,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
             const r = group.find((hit) => !seen.has(hit.url));
             if (!r) continue;
             seen.add(r.url);
-            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 330);
+            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 560);
             const repeat = excerpts.has(snippet) || snippet === r.title;
             excerpts.add(snippet);
             lines.push(`[${r.id}] ${r.title}\n${r.url}` + (snippet && !repeat ? "\n" + snippet : ""));
