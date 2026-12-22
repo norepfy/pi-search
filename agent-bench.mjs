@@ -336,6 +336,7 @@ async function run(arm, task, round) {
   if (comparison) row.profile = defaults ? "keyless" : "shared";
   if (target) row.fetched = false;
   if (duel) row.selections = [];
+  if (process.env.READ_CHOICES) row.readLimits = [];
   if (final) {
     row.answers = [];
     row.evidence = [];
@@ -378,6 +379,7 @@ async function run(arm, task, round) {
           if (duel && call.name === "read_page") {
             const m = call.arguments?.match;
             row.selections.push(Array.isArray(m) ? m.length : m ? 1 : 0);
+            row.readLimits?.push(call.arguments?.limit ?? null);
           }
           if (!target) continue;
           if (!["read_page", "web_fetch", "fetch_content"].includes(call.name)) continue;
