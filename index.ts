@@ -101,8 +101,8 @@ export default function (pi: ExtensionAPI) {
             } else if (matchesKey(data, "p") && kind === "search") {
               config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
             } else {
-              const up = matchesKey(data, Key.plus) || matchesKey(data, Key.shift(Key.equals));
-              if (up || matchesKey(data, Key.hyphen)) {
+              const up = matchesKey(data, "k");
+              if (up || matchesKey(data, "j")) {
                 const to = pos + (up ? -1 : 1);
                 if (pos < 0) hint = "Press Space to enable this service first.";
                 else if (to < 0 || to >= list.length) hint = up ? "Already first." : "Already last.";
@@ -134,7 +134,7 @@ export default function (pi: ExtensionAPI) {
                 return theme.fg(cursor === i ? "accent" : rank < 0 ? "dim" : "text", line);
               }),
               theme.fg("warning", hint || "Enabled services may receive queries or URLs. Fees may apply."),
-              "Tab Switch   ↑↓ Select   Space Toggle   + Up   - Down",
+              "Tab Switch   ↑↓ Select   Space Toggle   j Down   k Up",
               (kind === "search" ? "p Parallel   " : "") + "Enter Save   Esc Cancel",
               ...(kind === "search"
                 ? [theme.fg("dim", "Auto: AI may combine keyless sources. Keys are not verified.")]
