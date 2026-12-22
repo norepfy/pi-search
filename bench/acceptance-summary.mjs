@@ -5,6 +5,7 @@ const rows = readFileSync(process.argv[2] ?? new URL("./acceptance.jsonl", impor
   .split("\n")
   .map(JSON.parse);
 if (new Set(rows.map((r) => r.profile)).size !== 1) throw Error("Summarize one profile at a time");
+const duel = rows.some((r) => r.arm === "previous") && !rows.some((r) => r.arm === "access");
 const ok = (r) => r.review?.pass ?? r.pass;
 const runKey = (r) => r.id + "-" + r.round;
 const middle = (a) => {
@@ -55,8 +56,16 @@ report(
     .filter((g) => g.length === 3 && !g.some((r) => r.stop === "timeout"))
     .flat(),
 );
-const groups = rows[0].profile
+const groups = duel
   ? {
+      "Original comparison": ["ev", "ecb", "languages", "bepi", "temp", "robots", "express", "vite", "bank", "cash"],
+      "Independent additions": ["mars", "timestamps", "nobelmed", "geojson"],
+      "Repeated lookup cases": ["robots", "express", "vite"],
+      discovery: ["ev", "ecb", "languages", "bepi", "nobelmed", "geojson"],
+      documents: ["temp", "robots", "express", "vite", "mars", "timestamps"],
+      pdf: ["bank", "cash"],
+    }
+  : rows[0].profile ? {
       discovery: ["ev", "ecb", "languages", "bepi"],
       documents: ["temp", "robots", "express", "vite"],
       pdf: ["bank", "cash"],
@@ -73,7 +82,7 @@ for (const [key, ids] of Object.entries(groups))
     key,
     rows.filter((r) => ids.includes(r.id)),
   );
-for (const id of ["lite", "access"]) {
+for (const id of ["lite", duel ? "previous" : "access"]) {
   let paired = complete.map((g) => [g.find((r) => r.arm === "ours"), g.find((r) => r.arm === id)]);
   console.log("ours vs " + id + " (wins / ties / losses, three successes only)");
   for (const k of ["tokens", "turns", "requests", "ms"]) {
