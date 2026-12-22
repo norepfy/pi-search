@@ -54,7 +54,9 @@ export function pageCache(fetchPage = direct, now = Date.now) {
         policy.ttl &&
         body.length <= 500000 &&
         !/^(?:just a moment\b)|<title>just a moment\b/im.test(body.trim());
-      return { value: text, ttl: reusable ? policy.ttl : 0 };
+      // Only this cached response owns its last selection. Do not retain a DOM.
+      const value = reusable && text.html ? { html: body, last: null } : text;
+      return { value, ttl: reusable ? policy.ttl : 0 };
     });
 }
 
@@ -107,27 +109,6 @@ async function direct(url, signal, depth = 0, policy = {}) {
   return { html: text };
 }
 
-// A fragment may name a heading (not a container), or an old-style anchor
-// immediately before it. Keep nested topics but stop at the next peer.
-function anchoredText(target) {
-  if (!target) return;
-  const details = target.closest("summary")?.closest("details");
-  if (details) return details.textContent;
-  const headings = "h1,h2,h3,h4,h5,h6";
-  const heading =
-    target.closest(headings) ??
-    (target.matches("a:empty") && target.nextElementSibling?.matches(headings) ? target.nextElementSibling : null);
-  if (heading) {
-    const chunks = [heading.textContent];
-    for (let node = heading.nextSibling; node; node = node.nextSibling) {
-      if (node.matches?.(headings) && node.tagName <= heading.tagName) break;
-      if (node.nodeType === 1 || node.nodeType === 3) chunks.push(node.textContent);
-    }
-    if (chunks.slice(1).join("").trim()) return chunks.join("");
-  }
-  return target.closest("dl,section,article")?.textContent;
-}
-
 // On a script-only shell, try public article metadata or repeated attributed
 // records. Parse strict JSON only; never run code or expose the full page state.
 function embeddedArticle(scripts) {
@@ -168,7 +149,39 @@ function embeddedArticle(scripts) {
   }
 }
 
+async function selection(page, fragment, focus) {
+  if (typeof page === "string") return page;
+  const last = page.last;
+  if (last && last.fragment === fragment && last.focus.match === focus.match) {
+    Object.assign(focus, last.focus);
+    return last.text;
+  }
+  const text = await extract(page.html, fragment, focus);
+  if (
+    "last" in page &&
+    !focus.shell &&
+    text.trim() &&
+    page.html.length + text.length + fragment.length + (focus.match?.length ?? 0) <= 500000
+  ) {
+    page.last = { fragment, focus, text };
+  }
+  return text;
+}
+
 export async function extract(text, fragment = "", focus = {}) {
+  let id;
+  try {
+    if (fragment) id = decodeURIComponent(fragment.slice(1));
+  } catch {}
+  // Avoid building two trees for a stale fragment on an unstructured page.
+  // An entity in an attribute may hide a valid target from literal lookup.
+  const possibleId =
+    id && (text.includes(id) || /\b(?:id|name)\s*=\s*(?:"[^"]*&|'[^']*&|[^\s"'<>]*&)/i.test(text));
+  if (possibleId || (focus.match && /<dt\b/i.test(text)) || /<main\b|role\s*=\s*["']?main\b/i.test(text)) {
+    const { semantic } = await import("./semantic.mjs");
+    const result = semantic(text, id, focus);
+    if (result) return result;
+  }
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
   for (const node of document.querySelectorAll("style,template,nav,footer,noscript,[hidden]")) node.remove();
@@ -194,29 +207,6 @@ export async function extract(text, fragment = "", focus = {}) {
         return embedded;
       }
     }
-  }
-  let target;
-  try {
-    if (fragment) {
-      const id = decodeURIComponent(fragment.slice(1));
-      target =
-        document.getElementById(id) ??
-        [...document.querySelectorAll("a[name]")].find((a) => a.getAttribute("name") === id);
-    }
-  } catch {}
-  let section = anchoredText(target);
-  // Documentation generators commonly put the qualified symbol in the definition id.
-  if (!section && focus.match) {
-    const symbol = focus.match.trim().toLowerCase().replace(/\(\)$/, "");
-    const matches = [...document.querySelectorAll("dt[id]")].filter((node) => {
-      const id = node.id.toLowerCase();
-      return id === symbol || id.endsWith("." + symbol);
-    });
-    if (matches.length === 1) section = anchoredText(matches[0]);
-  }
-  if (section?.trim()) {
-    focus.section = true;
-    return section;
   }
   if (main?.textContent.trim()) return main.textContent;
   const fallback = document.body.innerText;
@@ -277,7 +267,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         if (id !== "http") await check(url);
         if (id === "http") {
           const page = cache && !git ? await cache(url, signal) : await direct(url, signal);
-          text = typeof page === "string" ? page : await extract(page.html, local.hash, focus);
+          text = await selection(page, local.hash, focus);
         }
         if (id === "gh") text = await github(url, signal);
         if (id === "exa-mcp") {
