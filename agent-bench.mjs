@@ -97,6 +97,23 @@ const holdout = [
     /developer\.mozilla\.org/,
   ],
 ];
+const evidence = [
+  ...tasks.filter(([id]) => ["versions", "lookup", "repo"].includes(id)),
+  holdout[0],
+  [
+    "js",
+    "搜索 Node.js 官方文档：util.parseArgs 何时不再是 experimental？给版本号和来源链接。",
+    /20\.0/,
+    /nodejs\.org/,
+  ],
+  [
+    "py",
+    "搜索 Python 官方文档，zip 函数的 strict 参数从哪个版本开始支持？长度不一致且 strict=True 会报什么错？给出链接。",
+    /3\.10/,
+    /ValueError/,
+    /docs\.python\.org/,
+  ],
+];
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
 if (process.env.BASELINE) entries.previous = resolve(process.env.BASELINE);
@@ -158,6 +175,7 @@ async function run(arm, task, round) {
         PI_CODING_AGENT_DIR: cwd,
         GH_CONFIG_DIR: process.env.GH_CONFIG_DIR || join(home, ".config/gh"),
         LANG: "C.UTF-8",
+        NODE_OPTIONS: "--import=" + new URL("./bench/network.mjs", import.meta.url).href,
       },
       stdio: ["ignore", "pipe", "inherit"],
     },
@@ -195,6 +213,7 @@ async function run(arm, task, round) {
   row.exit = await closed;
   clearTimeout(timer);
   row.ms = Date.now() - started;
+  row.requests = readFileSync(join(cwd, "requests"), "utf8").length;
   row.pass =
     !row.exit &&
     !row.stop &&
@@ -216,7 +235,12 @@ try {
       .replace('"x-api-key": runtime.apiKey', '"X-Keenable-Title": "pi-search"'),
   );
   for (let r = 1; r <= +rounds; r++)
-    for (const task of (process.env.SUITE === "holdout" ? holdout : tasks).slice(0, +count)) {
+    for (const task of (process.env.SUITE === "evidence"
+      ? evidence
+      : process.env.SUITE === "holdout"
+        ? holdout
+        : tasks
+    ).slice(0, +count)) {
       if (process.env.TASK && task[0] !== process.env.TASK) continue;
       await Promise.all(
         Object.keys(entries)

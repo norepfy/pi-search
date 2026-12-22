@@ -8,7 +8,7 @@ const rows = readFileSync(process.argv[2], "utf8")
 const groups = Map.groupBy(rows, (r) => r.arm);
 const summary = {};
 for (const [arm, runs] of groups) {
-  const wins = runs.filter((r) => r.pass).length;
+  const wins = runs.filter((r) => r.review?.pass ?? r.pass).length;
   const sum = (f) => runs.reduce((n, r) => n + f(r), 0);
   const tokens = sum((r) => r.tokens);
   const tasks = Map.groupBy(runs, (r) => r.id);
@@ -18,6 +18,7 @@ for (const [arm, runs] of groups) {
     perSuccess: wins ? Math.round(tokens / wins) : "—",
     turns: sum((r) => r.turns),
     calls: sum((r) => r.tools.length),
+    requests: runs.every((r) => Number.isInteger(r.requests)) ? sum((r) => r.requests) : "—",
     ...Object.fromEntries(
       Array.from(tasks, ([task, group]) => [
         task,
