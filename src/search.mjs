@@ -263,9 +263,24 @@ function excerpt(raw, query, limit) {
   );
   const symbols = terms.filter((t) => /[._-]/.test(t));
   const sections = text.split(/(?=^#{1,6}\s)/m);
-  const focused = sections.find(
-    (s) => s.startsWith("#") && symbols.some((t) => s.split("\n", 1)[0].toLowerCase().includes(t)),
-  );
+  // A document title may match the runtime name before the actual API.
+  // Prefer an exact call signature; do not confuse a name with its prefix.
+  let focused;
+  let best = 0;
+  for (const section of sections) {
+    if (!section.startsWith("#")) continue;
+    const title = section.split("\n", 1)[0].toLowerCase();
+    const names = title.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [];
+    // An inline code name can also identify a class under the runtime heading.
+    const code = title.match(/`[\p{L}\p{N}_]+`/gu) ?? [];
+    const score =
+      (code.some((t) => terms.includes(t.slice(1, -1))) ? 2 : 0) +
+      symbols.reduce((n, t) => n + (names.includes(t) ? (title.includes(t + "(") ? 2 : 1) : 0), 0);
+    if (score > best) {
+      best = score;
+      focused = section;
+    }
+  }
   if (focused) text = focused;
   text = text.replace(/^#{1,6}[ \t]+/gm, "").replace(/^\||\|$/gm, "");
   const plain = clean(text, 4096);

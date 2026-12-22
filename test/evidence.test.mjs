@@ -28,6 +28,23 @@ test("a matching API section excludes unrelated version history on either side",
   assert.doesNotMatch(text, /2\.0|7\.0|---/);
 });
 
+test("qualified API signatures outrank a matching runtime heading and longer names", async () => {
+  const snippet = [
+    "# Engine.js release notes", "Version 1", "## lib.openAsync(file)", "Version 2",
+    "## `lib.open(file)`", "Version 3", "## lib.close()", "Version 4",
+  ].join("\n");
+  const text = await render("engine.js lib.open version", row("https://example.org/api", snippet));
+  assert.match(text, /lib\.open\(file\).*Version 3/);
+  assert.doesNotMatch(text, /Version [124]/);
+});
+
+test("class headings in inline code outrank a runtime title without selecting a sibling", async () => {
+  const snippet = "# Runtime.js docs\n...\n## Class: `Blob`\nVersion 1\n## Class: `Folder`\nVersion 2";
+  const text = await render("Runtime.js Folder class version", row("https://example.org/classes", snippet));
+  assert.match(text, /Folder.*Version 2/);
+  assert.doesNotMatch(text, /Version 1/);
+});
+
 test("a query term near the end of a result is not lost to prefix truncation", async () => {
   const text = await render(
     "最小版本",
