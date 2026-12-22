@@ -19,11 +19,11 @@ Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低�
 }
 ```
 
-此例同时向前两个源搜索，均无可用结果时才调用第三个。width 为 1 则按序回退。一次 search 可并行提交 1–4 个查询，limit 为每个查询合并后的条数（默认 5），maxChars 为合计输出预算（500–30000）。read_page 按序尝试，支持 match 和 offset；分页重新获取网页。
+此例同时向前两个源搜索，均无可用结果时才调用第三个。width 为 1 则按序回退。一次 search 可并行提交 1–4 个查询，limit 为每个查询合并后的条数（默认 3，可指定 1–10），maxChars 为合计输出预算（500–30000）。read_page 按序尝试，可用 match（字面关键词）和 offset（字符偏移）定位。优先使用文档的章节锚点。普通 HTTP 正文在本会话内最多暂存 8 条、每条不超过 50 万字符和 60 秒，翻页或换关键词可复用。GitHub、远端提取、失败结果和明确禁止缓存的响应不缓存。
 
 搜索 ID：keenable、exa-mcp、parallel-mcp、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex。密钥来自显式 apiKeys（键为小写服务商名，如 exa，值为密钥本身）或标准环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY。推荐环境变量。DeepSeek 还可尝试 Pi 同名认证。codex 仅尝试 Pi 的 openai-codex 订阅，不回退到 OpenAI API。
 
-读取 ID：http（直接访问，Readability 提取）、gh（使用本机已登录的 GitHub CLI 读取仓库、Issue、PR，可能包含私有内容）、jina 和 keenable（匿名远程提取，会看到 URL，不用于 github.com）。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。网页和搜索结果均不可信。
+读取 ID：http（直接访问，优先读取语义正文，缺失时用 Readability）、gh（使用本机已登录的 GitHub CLI 读取仓库、Issue、PR，可能包含私有内容）、jina 和 keenable（匿名远程提取，会看到 URL，不用于 github.com）。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。网页和搜索结果均不可信。
 
 ## 验证
 

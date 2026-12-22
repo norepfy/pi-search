@@ -24,7 +24,25 @@ async function check(url) {
 }
 
 // Pin the socket to a validated address, including after every redirect.
-async function direct(url, signal, depth = 0) {
+// Only direct public HTTP reads; never share across sessions or cache failures.
+export function pageCache(fetchPage = direct, now = Date.now) {
+  const pages = new Map();
+  return async (url, signal) => {
+    const key = url.href;
+    const cached = pages.get(key);
+    if (cached?.until > now()) return cached.text;
+    pages.delete(key);
+    const policy = { ttl: 60000 };
+    const text = await fetchPage(url, signal, 0, policy);
+    if (text?.trim() && policy.ttl && text.length <= 500000 && !/^just a moment\b/i.test(text.trim())) {
+      if (pages.size >= 8) pages.delete(pages.keys().next().value);
+      pages.set(key, { text, until: now() + policy.ttl });
+    }
+    return text;
+  };
+}
+
+async function direct(url, signal, depth = 0, policy = {}) {
   const ip = await check(url);
   signal.throwIfAborted();
   const response = await new Promise((resolve, reject) => {
@@ -42,12 +60,16 @@ async function direct(url, signal, depth = 0) {
       )
       .on("error", reject);
   });
+  const cc = response.headers["cache-control"] ?? "";
+  if (/no-store|no-cache|private/i.test(cc)) policy.ttl = 0;
+  const age = cc.match(/max-age=(\d+)/i);
+  if (age) policy.ttl = Math.min(policy.ttl, Number(age[1]) * 1000);
   const type = response.headers["content-type"] ?? "";
   const status = response.statusCode;
   if (status >= 300 && status < 400 && response.headers.location) {
     response.destroy();
     if (depth >= 4) throw new Blocked();
-    return direct(new URL(response.headers.location, url), signal, depth + 1);
+    return direct(new URL(response.headers.location, url), signal, depth + 1, policy);
   }
   if (status !== 200 || !/^text\/|^application\/(?:json|xhtml\+xml)/i.test(type)) {
     response.destroy();
@@ -61,9 +83,22 @@ async function direct(url, signal, depth = 0) {
   }
   const text = Buffer.concat(chunks).toString();
   if (!type.includes("html")) return text;
+  return extract(text, url.hash);
+}
+
+export async function extract(text, fragment = "") {
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
   const { document } = parseHTML(text);
-  for (const node of document.querySelectorAll("script,style,nav,footer,noscript")) node.remove();
+  for (const node of document.querySelectorAll("script,style,template,nav,footer,noscript,[hidden]"))
+    node.remove();
+  const main = document.querySelector("main, [role=main]");
+  let target;
+  try {
+    if (fragment) target = document.getElementById(decodeURIComponent(fragment.slice(1)));
+  } catch {}
+  const section = target?.closest("dl,section,article");
+  if (section?.textContent.trim()) return section.textContent;
+  if (main?.textContent.trim()) return main.textContent;
   const fallback = document.body.innerText;
   const article = new Readability(document).parse();
   return article?.textContent?.trim() ? article.title + "\n" + article.textContent : fallback;
@@ -78,9 +113,15 @@ async function github(url, signal) {
   else if (["issues", "pull"].includes(kind) && /^\d+$/.test(num))
     // With piped stdout, --comments alone omits the original post.
     args = [
-      kind === "issues" ? "issue" : "pr", "view", num, "-R", slug,
-      "--json", "title,author,state,body,comments",
-      "--jq", '[.title, ("@" + .author.login + " · " + .state), .body, (.comments[] | "@" + .author.login + ": " + .body)] | join("\\n")',
+      kind === "issues" ? "issue" : "pr",
+      "view",
+      num,
+      "-R",
+      slug,
+      "--json",
+      "title,author,state,body,comments",
+      "--jq",
+      '[.title, ("@" + .author.login + " · " + .state), .body, (.comments[] | "@" + .author.login + ": " + .body)] | join("\\n")',
     ];
   else throw Error();
   return (
@@ -93,10 +134,11 @@ async function github(url, signal) {
   ).stdout;
 }
 
-export async function readPage({ url: value, match, offset = 0 }, config, parent) {
+export async function readPage({ url: value, match, offset = 0 }, config, parent, cache) {
   const failed = [];
   try {
     const url = new URL(value);
+    const local = new URL(url);
     url.hash = "";
     const git = /^(www\.)?github\.com\.?$/i.test(url.hostname);
     for (const id of config.read) {
@@ -108,7 +150,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
       let text;
       try {
         if (id !== "http") await check(url);
-        if (id === "http") text = await direct(url, signal);
+        if (id === "http") text = cache && !git ? await cache(local, signal) : await direct(local, signal);
         if (id === "gh") text = await github(url, signal);
         if (id === "jina") text = await request("https://r.jina.ai/" + url.href, signal, null, {}, true);
         if (id === "keenable")
@@ -123,7 +165,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         text = text
           .trim()
           .replace(/[ \t]+/g, " ")
-          .replace(/\n{3,}/g, "\n\n");
+          .replace(/ *\r?\n[ \r\n]*/g, "\n");
         if (!text || /^just a moment\b/i.test(text)) throw Error();
       } catch (e) {
         if (e instanceof Blocked) throw e;
@@ -131,14 +173,22 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         failed.push(id);
         continue;
       }
-      if (match) {
-        const needle = match.toLowerCase(),
+      if (
+        match?.trim() &&
+        !(
+          id === "http" &&
+          local.hash &&
+          text.length <= config.maxChars &&
+          text.toLowerCase().includes(match.trim().toLowerCase())
+        )
+      ) {
+        const needle = match.trim().toLowerCase(),
           lower = text.toLowerCase(),
           parts = [];
         let end = 0;
         for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
           const start = Math.max(end, at - 160);
-          end = at + needle.length + 220;
+          end = at + needle.length + 400;
           parts.push(text.slice(start, end));
         }
         text = parts.join("\n…\n") || "No match";
@@ -148,7 +198,7 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         "[" +
         id +
         "] " +
-        url.href +
+        (id === "http" ? local.href : url.href) +
         "\n" +
         text.slice(offset, next) +
         (text.length > next ? "\n… offset=" + next : "")

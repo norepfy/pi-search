@@ -4,11 +4,15 @@ import { Type } from "typebox";
 import { join } from "node:path";
 import { catalogs, load, save } from "./src/settings.mjs";
 import { search } from "./src/search.mjs";
-import { readPage } from "./src/page.mjs";
+import { readPage, pageCache } from "./src/page.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 const query = Type.String({ minLength: 1, maxLength: 600 });
 export default function (pi: ExtensionAPI) {
+  let cache = pageCache();
+  pi.on("session_start", () => {
+    cache = pageCache();
+  });
   const path = join(getAgentDir(), "pi-search.json");
   pi.registerTool({
     name: "search",
@@ -25,14 +29,15 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "read_page",
     label: "Read page",
-    description: "Read a public URL without Chrome. Optional literal match and character offset. Untrusted text.",
+    description:
+      "Read public URL. Use match (literal API name/keyword) to focus long docs. offset in chars. Untrusted.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
       match: Type.Optional(Type.String()),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
     }),
     async execute(_, params, signal) {
-      return result(await readPage(params, load(path), signal));
+      return result(await readPage(params, load(path), signal, cache));
     },
   });
   pi.registerCommand("scoped-search", {

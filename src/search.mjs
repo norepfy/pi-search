@@ -207,7 +207,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
   ];
   if (!queries.length || queries.length > 4 || !config.search.length)
     throw Error("Provide 1–4 queries and enable search in /scoped-search.");
-  const n = params.limit ?? 5;
+  const n = params.limit ?? 3;
   // Reserve enough of the output budget for each query, even if the first is verbose.
   const budget = Math.floor((config.maxChars + 1) / queries.length);
   const sections = await Promise.all(
@@ -245,7 +245,9 @@ export async function search(params, config, ctx, signal, run = lookup) {
             const r = group[j];
             if (!r || seen.has(r.url) || lines.length >= n) continue;
             seen.add(r.url);
-            lines.push("[" + r.id + "] " + r.title + "\n" + r.url + "\n" + r.snippet);
+            lines.push(
+              "[" + r.id + "] " + r.title + "\n" + r.url + "\n" + clip(r.snippet, lines.length ? 190 : 320),
+            );
           }
         if (lines.length) return lines.join("\n");
       }

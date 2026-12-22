@@ -32,7 +32,7 @@ for (const query of [
       })
       .join("\n\n");
   const ours = await search(
-    { query },
+    { query, limit: 5 },
     { search: ["keenable"], width: 1, maxChars: 6000 },
     null,
     null,

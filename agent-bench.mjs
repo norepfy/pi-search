@@ -45,9 +45,35 @@ const tasks = [
     /活动|活跃|active time/i,
     /developer.mozilla.org/,
   ],
+  [
+    "tail",
+    "查阅 https://docs.python.org/3/library/pathlib.html#pathlib.Path.walk ，Path.walk 从哪个版本加入？follow_symlinks 默认值是什么？返回三元组的三个名称是什么？给出官方链接。",
+    /3\.12/,
+    /false/i,
+    /dirpath/i,
+    /dirnames/i,
+    /filenames/i,
+    /docs\.python\.org\/3\/library\/pathlib/,
+  ],
+  [
+    "cn",
+    "阅读 https://developer.mozilla.org/zh-CN/docs/Web/API/URL/canParse_static ，说清返回值类型、相对 URL 缺第二个参数时的返回值、绝对 URL 传了第二个参数会如何处理，附链接。",
+    /布尔|boolean/i,
+    /false/i,
+    /忽略|无视|不生效|不起作用|不使用|ignored/i,
+    /developer\.mozilla\.org/,
+  ],
+  [
+    "lookup",
+    "搜索 Node.js 官方文档，找出 fsPromises.cp() 加入版本和不再是实验性 API 的版本，附链接。",
+    /16\.7/,
+    /22\.3/,
+    /nodejs\.org/,
+  ],
 ];
 const root = mkdtempSync(join(tmpdir(), "pi-search-ab-"));
 const entries = { ours: resolve("index.ts"), lite: join(root, "lite/index.ts"), access: resolve(access) };
+if (process.env.BASELINE) entries.previous = resolve(process.env.BASELINE);
 const home = homedir();
 async function run(arm, task, round) {
   const [id, prompt, ...checks] = task;
