@@ -194,7 +194,7 @@ export async function lookup(id, query, n, config, ctx, signal) {
         await request(
           "https://api.keenable.ai/v1/search" + (id === "keenable" ? "/public" : ""),
           signal,
-          { query, max_results: n, snippet_max_length: 600 },
+          { query, max_results: n, snippet_max_length: 1800 },
           { "X-Keenable-Title": "pi-search", ...(id === "keenable" ? {} : await xkey()) },
         )
       ).results;
@@ -237,6 +237,53 @@ const clean = (s, n) =>
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, n);
+// A search hit often starts in the previous API's changelog. Prefer the
+// matching section and keep the source order of selected evidence.
+function excerpt(raw, query, limit) {
+  let text = raw.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1");
+  text = text.replace(/^\s*\|[-: |]+\|\s*$/gm, "");
+  const q = query.replace(/\bsite:\S+/gi, "").toLowerCase();
+  const terms = [...new Set(q.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [])].filter(
+    (t) => t.length >= 3,
+  );
+  const symbols = terms.filter((t) => /[._-]/.test(t));
+  const sections = text.split(/(?=^#{1,6}\s)/m);
+  const focused = sections.find(
+    (s) => s.startsWith("#") && symbols.some((t) => s.split("\n", 1)[0].toLowerCase().includes(t)),
+  );
+  if (focused) text = focused;
+  text = text.replace(/^#{1,6}[ \t]+/gm, "").replace(/^\||\|$/gm, "");
+  const plain = clean(text, 4096);
+  if (plain.length <= limit) return plain;
+  const lines = text
+    .split(/\n+|(?<=[.!?。！？])\s+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const ranked = lines
+    .map((line, i) => {
+      const lower = line.toLowerCase();
+      const score = terms.reduce((n, t) => n + (lower.includes(t) ? (symbols.includes(t) ? 6 : 1) : 0), 0);
+      return { i, line, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  if (!ranked[0]?.score || lines.length === 1) return clip(plain, limit);
+  const chosen = new Set();
+  let left = limit;
+  for (const { line, i } of ranked) {
+    if (line.length > left && chosen.size) continue;
+    chosen.add(i);
+    left -= line.length + 3;
+    if (left <= 0) break;
+  }
+  let previous = -1,
+    result = "";
+  for (const i of [...chosen].sort((a, b) => a - b)) {
+    result += (i > previous + 1 ? " … " : result ? " " : "") + lines[i];
+    previous = i;
+  }
+  return clip(result.trim() + (previous < lines.length - 1 ? "…" : ""), limit);
+}
+
 function hits(rows, n) {
   return rows
     .filter((r) => {
@@ -248,10 +295,17 @@ function hits(rows, n) {
     .map((r) => ({
       url: r.url,
       title: clean(r.title, 130),
-      snippet: clean(
-        r.snippet || r.highlights || r.excerpts || r.snippets || r.description || r.summary || r.content || r.text,
-        4096,
-      ).replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1"),
+      snippet: String(
+        r.snippet ||
+          r.highlights ||
+          r.excerpts ||
+          r.snippets ||
+          r.description ||
+          r.summary ||
+          r.content ||
+          r.text ||
+          "",
+      ).slice(0, 4096),
     }));
 }
 
@@ -300,6 +354,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
             return [];
           }),
         );
+        const excerpts = new Set();
         const seen = new Set(),
           lines = [];
         for (let j = 0; j < n; j++)
@@ -307,8 +362,10 @@ export async function search(params, config, ctx, signal, run = lookup) {
             const r = group[j];
             if (!r || seen.has(r.url) || lines.length >= n) continue;
             seen.add(r.url);
-            const snippet = clip(r.snippet, lines.length ? 230 : 330);
-            lines.push(`[${r.id}] ${r.title}\n${r.url}\n${snippet}`);
+            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 330);
+            const repeat = excerpts.has(snippet) || snippet === r.title;
+            excerpts.add(snippet);
+            lines.push(`[${r.id}] ${r.title}\n${r.url}` + (snippet && !repeat ? "\n" + snippet : ""));
           }
         if (lines.length) return lines.join("\n");
       }
