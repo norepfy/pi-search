@@ -19,6 +19,7 @@ const metric = (r) => ({
   turns: r.turns,
   requests: r.requests,
   ms: r.ms,
+  toolMs: r.toolMs,
   calls: r.tools.length,
 });
 function report(label, group) {
@@ -41,6 +42,10 @@ function report(label, group) {
         secPerOK: n ? precision(sum("ms") / 1000 / n) : null,
         meanSec: precision(sum("ms") / 1000 / a.length),
         medianSec: precision(middle(a.map((r) => r.ms)) / 1000),
+        ...(a.every(r => Number.isFinite(r.toolMs)) && {
+          meanToolSec: precision(sum("toolMs") / 1000 / a.length),
+          meanOtherSec: precision((sum("ms") - sum("toolMs")) / 1000 / a.length),
+        }),
       };
     }),
   );
@@ -56,7 +61,13 @@ report(
     .filter((g) => g.length === 3 && !g.some((r) => r.stop === "timeout"))
     .flat(),
 );
-const groups = duel
+const groups = rows[0].toolMs !== undefined
+  ? {
+      discovery: ["ev", "ecb", "languages", "bepi", "nobelmed", "contrast", "july"],
+      documents: ["timestamps", "uri"],
+      additions: ["contrast", "july", "uri"],
+    }
+  : duel
   ? {
       "Original comparison": ["ev", "ecb", "languages", "bepi", "temp", "robots", "express", "vite", "bank", "cash"],
       "Independent additions": ["mars", "timestamps", "nobelmed", "geojson"],
