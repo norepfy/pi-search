@@ -196,9 +196,11 @@ export async function readPage({ url: value, match, offset = 0 }, config, parent
         continue;
       }
       if (match?.trim() && !(focus.section && text.length <= config.maxChars)) {
-        const needle = match.trim().toLowerCase(),
-          lower = text.toLowerCase(),
-          parts = [];
+        const literal = match.trim().toLowerCase();
+        const lower = text.toLowerCase();
+        // A request for fn() often points to a signature such as fn(arg).
+        const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
+        const parts = [];
         let end = 0;
         for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
           const start = Math.max(end, at - 160);

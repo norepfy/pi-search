@@ -4,6 +4,22 @@ import { pageCache, readPage } from "../src/page.mjs";
 import { search } from "../src/search.mjs";
 
 const url = "https://docs.example.org/reference";
+
+test("empty call notation finds a documented signature only if the literal is absent", async () => {
+  const read = (body) =>
+    readPage(
+      { url, match: "File.open()" },
+      config,
+      undefined,
+      pageCache(async () => body),
+    );
+  const signature = "File.open(path, flags) — available since 2.1";
+  assert.match(await read(signature), /since 2\.1/);
+  assert.match(await read("File.opened(path)"), /No match/);
+  const literal = await read(signature + " ".repeat(2) + "x".repeat(800) + "File.open() — no arguments");
+  assert.match(literal, /no arguments/);
+  assert.doesNotMatch(literal, /since 2\.1/);
+});
 const config = { read: ["http"], maxChars: 5000 };
 const page = {
   html: `<html><body><main>
