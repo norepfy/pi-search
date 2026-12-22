@@ -257,7 +257,7 @@ const clean = (s, n) =>
     .slice(0, n);
 // A search hit often starts in the previous API's changelog. Prefer the
 // matching section and keep the source order of selected evidence.
-function excerpt(raw, query, limit, room) {
+function excerpt(raw, query, limit) {
   let text = raw.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1");
   text = text.replace(/^\s*\|[-: |]+\|\s*$/gm, "");
   const q = query.replace(/\bsite:\S+/gi, "").toLowerCase();
@@ -293,12 +293,6 @@ function excerpt(raw, query, limit, room) {
     .split(/\n+|(?<=[.!?。！？])\s+/u)
     .map((s) => s.trim())
     .filter(Boolean);
-  // On the leading hit, prefer intact short prose over ranking away a
-  // qualifying sentence. Reserve space for other results and API sections.
-  if (!focused && room > limit && lines.filter(line => /[.!?。！？]$/.test(line)).length >= 2) {
-    const prose = [...new Set(lines)].join(" ");
-    if (prose.length <= room) return prose;
-  }
   const ranked = lines
     .map((line, i) => {
       const lower = line.toLowerCase();
@@ -437,8 +431,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
             const r = group.find((hit) => !seen.has(hit.url));
             if (!r) continue;
             seen.add(r.url);
-            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 560,
-              lines.length ? 0 : Math.min(1400, Math.floor(budget / 2)));
+            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 560);
             const repeat = excerpts.has(snippet) || snippet === r.title;
             excerpts.add(snippet);
             lines.push(`[${r.id}] ${r.title}\n${r.url}` + (snippet && !repeat ? "\n" + snippet : ""));

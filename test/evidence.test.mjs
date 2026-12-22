@@ -54,19 +54,6 @@ test("a query term near the end of a result is not lost to prefix truncation", a
   assert.ok(text.length < 400);
 });
 
-test("the leading result keeps the amount, scope and date together without repeated sentences", async () => {
-  const amount = "The council lowered the rates by 25 basis points.";
-  const hit = row("https://example.org/statement", [
-    amount,
-    "Interest rates and monetary policy " + "background ".repeat(28) + "today.",
-    amount,
-    "Interest rates and monetary policy " + "context ".repeat(16) + "effective July 1.",
-  ].join("\n"));
-  const text = await render("interest rates and monetary policy", hit);
-  assert.equal(text.split(amount).length, 2);
-  assert.match(text, /effective July 1/);
-});
-
 test("identical excerpts collapse without hiding distinct source URLs", async () => {
   const text = await render(
     "release",
