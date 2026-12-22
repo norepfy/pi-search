@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readPage } from "../src/page.mjs";
-import { clip } from "../src/search.mjs";
+import { clip, search } from "../src/search.mjs";
 
 const page = (body, params, maxChars = 6000) =>
   readPage({ url: "https://example.org/rates", ...params }, { read: ["http"], maxChars }, null, async () => body);
@@ -19,6 +19,18 @@ test("keep signed grouped decimals and dates whole around literal and PDF window
       assert.equal(text.split(amount).length, 3, amount);
     }
   }
+});
+
+test("search title and raw snippet caps do not manufacture smaller amounts", async () => {
+  const row = {
+    url: "https://example.org/fees",
+    title: "x".repeat(126) + " -2500",
+    snippet: "y".repeat(4076) + "\nAnnual fees: -2500000",
+  };
+  const response = await search({ query: "Annual fees" }, { search: ["keenable"], maxChars: 2000 },
+    null, null, async () => [row]);
+  assert.match(response, /Annual fees:/);
+  assert.doesNotMatch(response, /-2/);
 });
 
 test("an offset inside a multi-digit physical page label restores it exactly once", async () => {

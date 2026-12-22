@@ -250,11 +250,7 @@ export async function lookup(id, query, n, config, ctx, signal) {
   }
 }
 
-const clean = (s, n) =>
-  String(s ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, n);
+const clean = (s, n) => clip(String(s ?? "").replace(/\s+/g, " ").trim(), n);
 // A search hit often starts in the previous API's changelog. Prefer the
 // matching section and keep the source order of selected evidence.
 function excerpt(raw, query, limit) {
@@ -329,7 +325,7 @@ function hits(rows, n) {
     .map((r) => ({
       url: r.url,
       title: clean(r.title, 130),
-      snippet: String(
+      snippet: clip(String(
         r.snippet ||
           r.highlights ||
           r.excerpts ||
@@ -339,7 +335,7 @@ function hits(rows, n) {
           r.content ||
           r.text ||
           "",
-      ).slice(0, 4096),
+      ), 4096),
     }));
 }
 
