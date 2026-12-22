@@ -1,6 +1,6 @@
 # 可选本地 PDF：页码与追问
 
-[13 个会话](local-pdf.jsonl) 用 [acceptance](acceptance.md) 的模型、工具、RPC、网络计量和预算（每会话 8 回合、90 秒），仅启用 Keenable 匿名搜索及 HTTP → Jina，localPdf=true，Poppler 26.09.0。题目沿用开发样本，不是盲测。只改 HTTP 的提取能力，不增加 reader、模型参数或新缓存。已安装可信 pdftotext 的用户可选；未安装或不可读时沿用回退权限。物理页号按换页符计算，不猜印刷页码；match 在页内取上下文，临时文本逐行带页号，避免 grep 脱离页首。
+[13 个会话](local-pdf.jsonl) 用 [acceptance](acceptance.md) 的模型、工具、RPC、网络计量和预算（每会话 8 回合、90 秒），仅启用 Keenable 匿名搜索及 HTTP → Jina，当时开启了本地 PDF 提取（Poppler 26.09.0）。题目沿用开发样本，不是盲测。只改 HTTP 的提取能力，不增加 reader、模型参数或新缓存。已安装可信 pdftotext 的用户可选；未安装或不可读时沿用回退权限。物理页号按换页符计算，不猜印刷页码；match 在页内取上下文，临时文本逐行带页号，避免 grep 脱离页首。
 
 - followup：宁德时代两问同 [原题](acceptance.mjs)，2/2，通过时分别 1、5 次请求。后一轮另有搜索和一次显式 Jina。茅台两问 0/2，分别 6、1 次请求；第一轮只用了搜索并误答第 69 页，第二轮取到了 PDF，用 grep、read 找到第 121 页；两次都在追问用尽回合，未完成第二问。此组在增加进程错误提示与输出预算保护前运行。
 - first：茅台只问第一问，基于 3346617，每轮三个隔离会话同时运行。z 原工具描述；x 将 “Read public URL.” 改为 “Read public URL (incl. PDF).”；y 改为 “Read public URL, including PDFs. Use #page=N for local PDF pages.”。三组均 3/3，均实际读取了给定 PDF，金额、比例、页码、链接均正确。事前约定多通过至少两次才增加文字，故保持原说明。不能将这 9 次视为两问成功或独立的 9 道新题。

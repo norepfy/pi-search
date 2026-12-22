@@ -96,9 +96,7 @@ def run(folder):
         assert saved["read"] == ["jina", "keenable"]
         assert saved["menuOrder"]["search"][3:6] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["menuOrder"]["read"] == ["http", "jina", "exa-mcp", "keenable", "gh"]
-        assert "localPdf" not in saved and saved["width"] == 1
-        saved["localPdf"] = False
-        path.write_text(json.dumps(saved))
+        assert saved["width"] == 1
         menu = command("/scoped-search", "Esc Cancel")
         assert menu.index("[1] Parallel MCP") < menu.index("[ ] Exa MCP") < menu.index("[2] Keenable · anonymous")
         for row in ("[ ] Parallel Fast", "[ ] Keenable API", "[1] Parallel MCP", "[ ] Exa MCP"):
@@ -115,7 +113,7 @@ def run(folder):
         saved = json.loads(path.read_text())
         assert saved["search"] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["read"] == ["http", "jina", "keenable"]
-        assert saved["localPdf"] is False and saved["width"] == 1
+        assert saved["width"] == 1
         # Explicit JSON takes precedence over display metadata, including empty scopes.
         saved["search"] = ["keenable", "exa-mcp"]
         saved["read"] = []

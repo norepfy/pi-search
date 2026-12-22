@@ -19,7 +19,7 @@ function serve(t, bytes, headers = {}) {
     response.statusCode = 200;
     response.headers = { "content-type": "application/pdf; version=1.7", ...headers };
     cb(response);
-    return new EventEmitter();
+    return Object.assign(new EventEmitter(), { response });
   });
 }
 
@@ -65,7 +65,7 @@ test("no system parser: default HTTP reads locally once, including after a blank
   const second = await readPage({ url: url + "#page=2", match: "Revenue" }, config, null, cache);
   assert.match(second, /\[PDF p\. 2\]\nRevenue 123/);
   assert.equal(get.mock.callCount(), 1);
-  await assert.rejects(readPage({ url }, { ...config, localPdf: false }, null, cache), /Read failed/);
+  await assert.rejects(readPage({ url }, { ...config, read: [] }, null, cache), /No applicable reader/);
   assert.equal(remote.mock.callCount(), 0);
 });
 
@@ -107,8 +107,8 @@ test("the default parser gets PDF bytes on stdin; concurrent queries share one d
   assert.match(await read({}), /Beta/);
   assert.equal(get.mock.callCount(), 1);
   assert.match(get.mock.calls[0].arguments[1].headers.accept, /application\/pdf/);
-  await assert.rejects(read({}, { ...config, localPdf: false }), /Read failed/);
-  assert.doesNotMatch(get.mock.calls[1].arguments[1].headers.accept, /application\/pdf/);
+  await assert.rejects(read({ reader: "http" }, { ...config, read: ["jina"] }), /Reader not enabled/);
+  assert.equal(get.mock.callCount(), 1);
 });
 
 test("malformed documents without pdftotext respect the existing fallback scope", async (t) => {
@@ -153,7 +153,9 @@ test("PDFs inherit no-store, cancellation and explicit hosted-reader restriction
   t.mock.method(globalThis, "fetch", async () => new Response("remote"));
   const c = { ...config, read: ["http", "jina"] };
   assert.match(await readPage({ url, reader: "jina" }, c, null, cache), /remote/);
-  assert.doesNotMatch(get.mock.calls[2].arguments[1].headers.accept, /application\/pdf/);
+  const checked = get.mock.calls[2].result.response;
+  assert.ok(checked.destroyed);
+  assert.equal(checked.readableDidRead, false);
   const stop = new AbortController();
   const pending = pdfText(Buffer.from("%PDF-data"), stop.signal);
   stop.abort();

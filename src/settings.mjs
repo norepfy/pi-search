@@ -32,7 +32,6 @@ export function load(path) {
         throw Error();
     }
     if (
-      (config.localPdf !== undefined && typeof config.localPdf !== "boolean") ||
       (config.spillToFile !== undefined && typeof config.spillToFile !== "boolean") ||
       !["auto", 1, 2, 3].includes(config.width) ||
       !Number.isInteger(config.maxChars) ||
@@ -42,7 +41,7 @@ export function load(path) {
       throw Error();
     return config;
   } catch {
-    throw Error("Invalid pi-search.json: check search/read IDs, localPdf, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
+    throw Error("Invalid pi-search.json: check search/read IDs, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
   }
 }
 

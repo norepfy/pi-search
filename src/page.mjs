@@ -55,9 +55,9 @@ function localOnly(url) {
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = sessionCache(8, now);
   return async (url, caller, output) => {
-    const localPdf = output?.localPdf === true;
-    const result = await pages(localPdf ? "pdf:" + url.href : url.href, caller, async (signal) => {
-      const policy = { ttl: 60000, localPdf };
+    const checkOnly = output?.checkOnly;
+    const result = await pages(checkOnly ? "check:" + url.href : url.href, caller, async (signal) => {
+      const policy = { ttl: 60000, checkOnly };
       let text;
       try {
         text = await fetchPage(url, signal, 0, policy);
@@ -97,7 +97,7 @@ async function direct(url, signal, depth = 0, policy = {}) {
           lookup: (_, opts, cb) => cb(null, ip.address, ip.family),
           headers: {
             "user-agent": "pi-search/0.1",
-            accept: "text/html,text/plain,text/markdown" + (policy.localPdf ? ",application/pdf" : ""),
+            accept: "text/html,text/plain,text/markdown,application/pdf",
           },
         },
         resolve,
@@ -123,7 +123,11 @@ async function direct(url, signal, depth = 0, policy = {}) {
     if (depth >= 4) throw new Blocked();
     return direct(new URL(response.headers.location, url), signal, depth + 1, policy);
   }
-  const pdf = policy.localPdf && /^application\/pdf(?:\s*;|$)/i.test(type);
+  if (policy.checkOnly) {
+    response.destroy();
+    return "";
+  }
+  const pdf = /^application\/pdf(?:\s*;|$)/i.test(type);
   if (status !== 200 || (!pdf && !/^text\/|^application\/(?:json|xhtml\+xml)/i.test(type))) {
     response.destroy();
     throw Error();
@@ -309,12 +313,9 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
     const order = git
       ? ["gh", "http"].filter((id) => config.read.includes(id))
       : config.read.filter((id) => id !== "gh" && (!restricted || id === "http"));
-    const policy = {
-      ttl: 60000,
-      localPdf: config.localPdf !== false && (!reader || reader === "http"),
-    };
     // Preserve any earlier direct access check even for explicitly selected hosted readers.
     const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);
+    const policy = { ttl: 60000, checkOnly: directFirst };
     for (const id of order) {
       if (reader && id !== reader && !(id === "http" && directFirst)) continue;
       parent?.throwIfAborted();

@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { extractionFiles } from "../src/extractions.mjs";
 import { pageCache, readPage } from "../src/page.mjs";
 
-const config = { localPdf: false, read: ["http", "exa-mcp", "jina"], maxChars: 6000 };
+const config = { read: ["http", "exa-mcp", "jina"], maxChars: 6000 };
 const files = extractionFiles();
 const cache = pageCache();
 const paths = [];
@@ -23,7 +23,7 @@ try {
     ],
   ]) {
     // Diagnostic: compare the same question with a different enabled reader.
-    for (const reader of [undefined, "jina"]) {
+    for (const reader of ["exa-mcp", "jina"]) {
       try {
         const view = await readPage({ url, match, reader }, config, null, cache, files);
         const path = view.match(/\nExtracted text: (.+)$/)?.[1];
@@ -33,7 +33,7 @@ try {
           JSON.stringify({
             url,
             reader: view.split("]")[0].slice(1),
-            requested: reader ?? "auto",
+            requested: reader,
             inlineHit: view.includes(target),
             noMatch: view.includes("No match in extracted text."),
             warned: view.includes("may be incomplete"),
@@ -43,7 +43,7 @@ try {
           }),
         );
       } catch (error) {
-        console.log(JSON.stringify({ url, requested: reader ?? "auto", error: error.message }));
+        console.log(JSON.stringify({ url, requested: reader, error: error.message }));
       }
     }
   }
