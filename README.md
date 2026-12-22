@@ -21,7 +21,11 @@ Tab 切换搜索与读取，↑↓ 选择，空格开关，+ 提高、- 降低�
 
 此例同时向前两个源搜索，均无可用结果时才调用第三个。width 为 1 则按序回退。一次 search 可并行提交 1–4 个查询，limit 为每个查询合并后的条数（单查询默认 3，批量每条默认 5，可指定 1–10），maxChars 为合计输出预算（500–30000）。read_page 按序尝试，优先按 URL 的 #锚点读取章节；match 可定位唯一的 API 定义，否则按字面关键词找上下文。offset 为字符偏移。普通 HTTP 正文在本会话内最多暂存 8 条、每条不超过 50 万字符和 60 秒，翻页或换关键词可复用。GitHub、远端提取、失败结果和明确禁止缓存的响应不缓存。
 
-搜索 ID：keenable、exa-mcp、parallel-mcp、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex。密钥来自显式 apiKeys（键为小写服务商名，如 exa，值为密钥本身）或标准环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY。推荐环境变量。DeepSeek 还可尝试 Pi 同名认证。codex 仅尝试 Pi 的 openai-codex 订阅，不回退到 OpenAI API。
+搜索 ID：keenable、exa-mcp、parallel-mcp、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex、openai。菜单只在本地检查配置，不会发出验证请求。已配置不代表授权有效、有余额或模型可用。
+
+密钥来自显式 apiKeys（键为小写服务商名，如 exa，值为密钥本身）或标准环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY。推荐环境变量。OpenAI 和 DeepSeek 也可使用 Pi 同名 API Key。
+
+codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits 渠道，默认关闭。仅在明确勾选后参与搜索和回退，按调用及 token 计费。可在 pi-search.json 顶层设置 `"openaiModel": "gpt-5-mini"`（默认值），需选择项目有权使用、支持 Responses 联网搜索的模型。
 
 读取 ID：http（直接访问，优先读取语义正文，缺失时用 Readability）、gh（使用本机已登录的 GitHub CLI 读取仓库、Issue、PR，可能包含私有内容）、jina 和 keenable（匿名远程提取，会看到 URL，不用于 github.com）。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。网页和搜索结果均不可信。
 

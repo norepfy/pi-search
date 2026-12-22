@@ -1,9 +1,9 @@
-import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, readStoredCredential, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
 import { catalogs, load, save } from "./src/settings.mjs";
-import { search } from "./src/search.mjs";
+import { credential, search } from "./src/search.mjs";
 import { readPage, pageCache } from "./src/page.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -23,7 +23,14 @@ export default function (pi: ExtensionAPI) {
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
     }),
     async execute(_, params, signal, _update, ctx) {
-      return result(await search(params, load(path), ctx, signal));
+      return result(
+        await search(
+          params,
+          load(path),
+          { model: ctx.model, modelRegistry: ctx.modelRegistry, stored: readStoredCredential },
+          signal,
+        ),
+      );
     },
   });
   pi.registerTool({
@@ -48,6 +55,11 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       const config = load(path);
+      const status = new Map(
+        Object.keys(catalogs.search).map(
+          (id) => [id, credential(id, config, readStoredCredential).label] as const,
+        ),
+      );
       const apply = await ctx.ui.custom<boolean>((tui, theme, _keys, done) => {
         let kind: "search" | "read" = "search",
           cursor = 0;
@@ -90,10 +102,11 @@ export default function (pi: ExtensionAPI) {
                   (cursor === i ? "› " : "  ") +
                   (rank < 0 ? "[ ]" : "[" + (rank + 1) + "]") +
                   " " +
-                  catalogs[kind][id];
+                  catalogs[kind][id] +
+                  (kind === "search" ? " · " + status.get(id) : "");
                 return theme.fg(cursor === i ? "accent" : rank < 0 ? "dim" : "text", line);
               }),
-              theme.fg("warning", "启用即允许发送查询或网址；API 可能计费。"),
+              theme.fg("warning", "仅显示本地配置，未验证有效性。启用后允许发送查询或网址，API 可能计费。"),
               "Tab 切页  ↑↓ 选择  空格 开关  +/- 优先级",
               "p 搜索并行数  Enter 保存  Esc 取消",
             ].map((line) => truncateToWidth(line, width));

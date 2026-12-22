@@ -9,6 +9,7 @@ export const searches = {
   brave: "Brave LLM Context · API key",
   deepseek: "DeepSeek · API key",
   codex: "OpenAI · Codex subscription",
+  openai: "OpenAI API · Credits",
 };
 
 export async function request(url, signal, body, headers = {}, raw = false) {
@@ -23,6 +24,9 @@ export async function request(url, signal, body, headers = {}, raw = false) {
   });
   if (!r.ok) {
     await r.body?.cancel();
+    if (r.status === 404 && url === "https://api.openai.com/v1/responses") {
+      throw Error("HTTP 404: check openaiModel and project access");
+    }
     throw Error("HTTP " + r.status);
   }
   let text = "",
@@ -63,6 +67,27 @@ async function mcp(endpoint, name, args, signal) {
   });
 }
 
+// This is a local presence check, never a network probe or an OAuth refresh.
+export function credential(id, config, stored = () => undefined, env = process.env) {
+  if (["keenable", "exa-mcp", "parallel-mcp"].includes(id)) return { label: "免 Key" };
+  if (id === "codex") {
+    return { label: stored("openai-codex")?.type === "oauth" ? "已登录 · Pi" : "未登录" };
+  }
+  const provider = id.split("-")[0];
+  const valid = (key) => typeof key === "string" && key.trim() && !key.startsWith("$");
+  const explicit = config.apiKeys?.[provider];
+  if (valid(explicit)) return { label: "已配置 · JSON", key: explicit.trim() };
+  const fromEnv = env[provider.toUpperCase() + "_API_KEY"];
+  if (valid(fromEnv)) return { label: "已配置 · 环境变量", key: fromEnv.trim() };
+  if (provider === "openai" || provider === "deepseek") {
+    const pi = stored(provider);
+    if (pi?.type === "api_key" && valid(pi.key) && !pi.key.startsWith("!")) {
+      return { label: "已配置 · Pi", key: pi.key.trim() };
+    }
+  }
+  return { label: "未配置 Key" };
+}
+
 // Only use Pi's Codex subscription. Never substitute an OpenAI API key.
 async function codex(query, ctx, signal) {
   const token = await ctx.modelRegistry.getApiKeyForProvider("openai-codex");
@@ -94,6 +119,10 @@ async function codex(query, ctx, signal) {
   const output = final.some((item) => item.type === "message")
     ? final
     : frames.filter((e) => e.type === "response.output_item.done").map((e) => e.item);
+  return citations(output);
+}
+
+function citations(output) {
   return output
     .flatMap((i) => i.content ?? [])
     .flatMap((part) =>
@@ -104,12 +133,10 @@ async function codex(query, ctx, signal) {
 }
 
 export async function lookup(id, query, n, config, ctx, signal) {
-  const provider = id.split("-")[0];
   const key = async () => {
     const value =
-      config.apiKeys?.[provider] ??
-      process.env[provider.toUpperCase() + "_API_KEY"] ??
-      (id === "deepseek" ? await ctx.modelRegistry.getApiKeyForProvider("deepseek") : undefined);
+      credential(id, config, ctx?.stored).key ??
+      (id === "deepseek" ? await ctx?.modelRegistry?.getApiKeyForProvider("deepseek") : undefined);
     if (!value) throw Error("Missing key");
     return value;
   };
@@ -127,6 +154,31 @@ export async function lookup(id, query, n, config, ctx, signal) {
       );
     case "codex":
       return codex(query, ctx, signal);
+    case "openai": {
+      const response = await request(
+        "https://api.openai.com/v1/responses",
+        signal,
+        {
+          model: config.openaiModel ?? "gpt-5-mini",
+          store: false,
+          reasoning: { effort: "low" },
+          instructions: "Search once and answer briefly with inline citations.",
+          input: query,
+          tools: [{ type: "web_search", search_context_size: "low" }],
+          tool_choice: "required",
+          max_tool_calls: 1,
+          max_output_tokens: 700,
+          include: ["web_search_call.action.sources"],
+        },
+        await bearer(),
+      );
+      const calls = response.output.filter(
+        (item) => item.type === "web_search_call" && item.status === "completed",
+      );
+      if (!calls.length) throw Error("Missing web search");
+      const cited = citations(response.output);
+      return cited.length ? cited : calls.flatMap((call) => call.action?.sources ?? []);
+    }
     case "brave": {
       const data = await request(
         "https://api.search.brave.com/res/v1/llm/context",
@@ -225,7 +277,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
         const batch = config.search.slice(i, i + config.width);
         const groups = await Promise.all(
           batch.map(async (id) => {
-            const timeout = AbortSignal.timeout(id === "codex" ? 60000 : 10000);
+            const timeout = AbortSignal.timeout(id === "codex" || id === "openai" ? 60000 : 10000);
             try {
               const rows = hits(
                 await run(id, q, n, config, ctx, signal ? AbortSignal.any([signal, timeout]) : timeout),
@@ -235,11 +287,14 @@ export async function search(params, config, ctx, signal, run = lookup) {
               failures.push(id + ": empty");
             } catch (e) {
               signal?.throwIfAborted();
-              const reason = /^(HTTP \d{3}|Missing key|Missing subscription)$/.test(e.message)
-                ? e.message
-                : timeout.aborted
-                  ? "timeout"
-                  : "failed";
+              const reason =
+                /^(HTTP \d{3}|HTTP 404: check openaiModel and project access|Missing key|Missing subscription)$/.test(
+                  e.message,
+                )
+                  ? e.message
+                  : timeout.aborted
+                    ? "timeout"
+                    : "failed";
               failures.push(id + ": " + reason);
             }
             return [];
