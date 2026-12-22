@@ -16,7 +16,11 @@ export function numericEdge(text, at, right = false, budget = 64) {
 // Only presentation depends on the requested size. Offsets always index the
 // same selected text, even if the next call uses a different limit.
 export function pageWindow(text, offset, limit, { maxBytes = Infinity, maxLines = Infinity } = {}) {
-  const start = numericEdge(text, offset, false, limit);
+  let start = numericEdge(text, offset, false, limit);
+  // Rewinding into a number wider than the host window would repeat the
+  // same partial value forever. In that case continue at the exact offset.
+  if (start < offset && Buffer.byteLength(text.slice(start, numericEdge(text, offset, true))) > maxBytes)
+    start = offset;
   let end = start, bytes = 0, lines = 0, chars = 0;
   for (const ch of text.slice(start)) {
     if (chars >= limit || lines >= maxLines) break;

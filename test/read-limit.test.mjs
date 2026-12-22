@@ -78,6 +78,20 @@ test("Pi byte and line ceilings return reusable offsets, preserve Unicode and of
   assert.equal(body(await read({ limit: 1 }, { maxBytes: 80 })), "🚀");
 });
 
+test("an exceptionally small host window cannot loop on a longer number", async () => {
+  const data = "1234567890";
+  const cache = pageCache(async () => data);
+  let offset = 0, result = "";
+  while (offset < data.length) {
+    const page = await readPage({ url, offset }, config, null, cache, null, { maxBytes: 4 });
+    result += body(page);
+    const position = next(page) || data.length;
+    assert.ok(position > offset);
+    offset = position;
+  }
+  assert.equal(result, data);
+});
+
 test("PDF pagination follows the requested size and keeps the physical page", async () => {
   const cache = pageCache(async () => ({ pdf: "opening\f" + "y".repeat(7700) + "end" }));
   const a = await readPage({ url, limit: 4000 }, config, null, cache);
