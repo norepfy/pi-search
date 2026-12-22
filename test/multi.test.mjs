@@ -72,6 +72,14 @@ test("a numbered section gets context below its heading, not just its index entr
   assert.ok(result.indexOf("final datum") < result.indexOf(".... 12"));
 });
 
+test("coincident headings share one allocation rather than displacing later evidence", async () => {
+  const body = "Intro\n\nEfficiency report\n\n" + "a".repeat(2700) + "\n\nResult table\n\n" +
+    "b".repeat(1600) + "Margin: 31%\n\n" + "x".repeat(2000);
+  const result = await readPage({ url, match: ["Efficiency", "report", "Result", "table"] },
+    { ...config, maxChars: 4200 }, null, async () => body);
+  assert.match(result, /Margin: 31%/);
+});
+
 test("case folding keeps source offsets and long literals share the remaining context", async () => {
   const unicode = fixture("İ".repeat(200) + "Target");
   assert.match(await unicode(["target", "other"]), /Target/);

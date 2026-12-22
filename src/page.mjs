@@ -346,9 +346,13 @@ function matchingText(text, terms, limit, seen, paged) {
   }
   // Use otherwise free space for text below headings, sharing it across headings.
   if (headings.length) {
-    const reserved = first.reduce((n, [a, b]) => n + b - a + 20, 0);
-    const extra = Math.max(0, Math.floor((limit - reserved) / headings.length));
-    for (const h of headings) h[1] = Math.min(h[0] + 2100, h[1] + extra);
+    // Two terms can identify the same heading, or a passage already inside it.
+    // Count only visible characters, then redistribute space freed by overlap.
+    for (let i = 0; i <= headings.length; i++) {
+      const extra = Math.floor((limit - excerpts(text, first).length) / headings.length);
+      if (extra < 1) break;
+      for (const h of headings) h[1] = Math.min(h[0] + 2100, h[1] + extra);
+    }
   }
   // Align before subtracting so the same number never appears in both tiers.
   for (const ranges of [first, repeats]) {
