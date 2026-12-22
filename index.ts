@@ -2,7 +2,7 @@ import { getAgentDir, readStoredCredential, type ExtensionAPI } from "@earendil-
 import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { catalogs, load, save } from "./src/settings.mjs";
+import { catalogs, load, menuRows, save } from "./src/settings.mjs";
 import { credential, search, searchCache } from "./src/search.mjs";
 import { githubStatus, readPage, pageCache } from "./src/page.mjs";
 
@@ -60,15 +60,18 @@ export default function (pi: ExtensionAPI) {
       }
       const config = load(path);
       const gh = await githubStatus();
-      const status = new Map(
-        Object.keys(catalogs.search).map(
-          (id) => [id, credential(id, config, readStoredCredential).label] as const,
-        ),
-      );
+      const configured = new Set<string>();
+      const status = new Map<string, string>();
+      for (const id of Object.keys(catalogs.search)) {
+        const { key, label } = credential(id, config, readStoredCredential);
+        if (key || (id === "codex" && label === "Signed in via Pi")) configured.add(id);
+        status.set(id, label);
+      }
       const apply = await ctx.ui.custom<boolean>((tui, theme, _keys, done) => {
         let kind: "search" | "read" = "search",
           cursor = 0;
-        const ids = () => Object.keys(catalogs[kind]);
+        const ids = () => menuRows(kind, config[kind], configured);
+        let hint = "";
         return {
           invalidate() {},
           handleInput(data: string) {
@@ -76,6 +79,7 @@ export default function (pi: ExtensionAPI) {
               id = options[cursor];
             const list: string[] = config[kind],
               pos = list.indexOf(id);
+            hint = "";
             if (matchesKey(data, Key.escape)) return done(false);
             if (matchesKey(data, Key.enter)) return done(true);
             if (matchesKey(data, Key.tab)) {
@@ -86,14 +90,20 @@ export default function (pi: ExtensionAPI) {
             else if (data === " ") {
               if (pos < 0) list.push(id);
               else list.splice(pos, 1);
-            } else if ((data === "+" || data === "-") && pos >= 0) {
-              const to = pos + (data === "+" ? -1 : 1);
-              if (to >= 0 && to < list.length) {
-                list.splice(pos, 1);
-                list.splice(to, 0, id);
-              }
-            } else if (data === "p" && kind === "search") {
+              cursor = ids().indexOf(id);
+            } else if (matchesKey(data, "p") && kind === "search") {
               config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
+            } else {
+              const up = matchesKey(data, Key.plus) || matchesKey(data, Key.shift(Key.equals));
+              if (up || matchesKey(data, Key.hyphen)) {
+                const to = pos + (up ? -1 : 1);
+                if (pos < 0) hint = "Press Space to enable this service first.";
+                else if (to < 0 || to >= list.length) hint = up ? "Already first." : "Already last.";
+                else {
+                  [list[pos], list[to]] = [list[to], list[pos]];
+                  cursor = to;
+                }
+              }
             }
             tui.requestRender();
           },
@@ -116,8 +126,8 @@ export default function (pi: ExtensionAPI) {
                   (kind === "search" ? " · " + status.get(id) : id === "gh" ? " · " + gh : "");
                 return theme.fg(cursor === i ? "accent" : rank < 0 ? "dim" : "text", line);
               }),
-              theme.fg("warning", "Enabled services may receive queries or URLs. Fees may apply."),
-              "Tab Switch   ↑↓ Move   Space Toggle   +/- Priority",
+              theme.fg("warning", hint || "Enabled services may receive queries or URLs. Fees may apply."),
+              "Tab Switch   ↑↓ Select   Space Toggle   + Up   - Down",
               (kind === "search" ? "p Parallel   " : "") + "Enter Save   Esc Cancel",
               ...(kind === "search"
                 ? [theme.fg("dim", "Auto: AI may combine keyless sources. Keys are not verified.")]
