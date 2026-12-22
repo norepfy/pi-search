@@ -302,26 +302,36 @@ function standalone(text, at) {
     /^[^\n]{1,80}\n\n/.test(text.slice(at, at + 82));
 }
 
+// Unicode lowercasing expands U+0130 to two code points. Keep source slice
+// positions in UTF-16 units by using its simple lowercase mapping instead.
+function fold(text) {
+  return text.replaceAll("\u0130", "i").toLowerCase();
+}
+
 // Reserve one window per literal before filling the remaining space with repeats.
 function matchingText(text, terms, limit, seen, paged) {
-  const lower = text.toLowerCase();
+  const lower = fold(text);
   const first = [], repeats = [], headings = [];
+  // Reserve all literals before dividing the space for their context and labels.
+  const room = terms.reduce((n, term) => n - term.length, limit);
+  const context = terms.length === 1 ? 560 : Math.max(0, Math.min(560, Math.floor(room / terms.length) - 20));
+  const before = Math.floor(context * 2 / 7);
   for (const literal of terms) {
     const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
-    const share = Math.max(0, Math.floor(limit / terms.length) - needle.length - 20);
-    const context = terms.length === 1 ? 560 : Math.min(560, share);
-    const before = Math.floor(context * 2 / 7);
     let best, end = 0;
     for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
       const start = Math.max(end, at - before);
-      end = at + needle.length + context - before;
+      const stop = at + needle.length + context - before;
+      // A long companion term can exhaust the context budget. Still group
+      // frequent repeats rather than allocating one window per character.
+      end = best || seen.has(literal) ? Math.max(stop, at + 80) : stop;
       const window = [start, end];
       if (terms.length === 1) first.push(window);
       else if (seen.has(literal)) repeats.push(window);
       // A standalone heading is more useful than a reference to it in an index.
       else if (!paged && standalone(text, at)) {
         if (best) repeats.push(best);
-        const heading = [Math.max(0, at - Math.min(80, before)), end];
+        const heading = [Math.max(0, at - Math.min(80, before)), stop];
         first.push(heading);
         headings.push(heading);
         seen.add(literal);
@@ -365,7 +375,7 @@ export async function readPage({ url: value, match, offset = 0, reader }, config
   }
   const multi = Array.isArray(match);
   const terms = multi ? match : match?.trim() ? [match] : [];
-  const literals = [...new Set(terms.map((term) => term.trim().toLowerCase()))];
+  const literals = [...new Set(terms.map((term) => fold(term.trim())))];
   const failed = [];
   let partial, missing, pdfFailure;
   try {

@@ -72,6 +72,22 @@ test("a numbered section gets context below its heading, not just its index entr
   assert.ok(result.indexOf("final datum") < result.indexOf(".... 12"));
 });
 
+test("case folding keeps source offsets and long literals share the remaining context", async () => {
+  const unicode = fixture("İ".repeat(200) + "Target");
+  assert.match(await unicode(["target", "other"]), /Target/);
+  const long = "a".repeat(450);
+  const both = fixture(long + "-".repeat(900) + "rare");
+  assert.match(await both([long, "rare"]), /a{450}[^]*rare/);
+});
+
+test("a continuation inside a PDF page label restores only the missing prefix", async () => {
+  const read = fixture({ pdf: "first\fsecond" });
+  const label = "[PDF p. 2]\n";
+  const start = "[PDF p. 1]\nfirst\n".length;
+  for (let i = 0; i <= label.length; i++)
+    assert.ok((await read(["first", "second"], start + i)).endsWith(label + "second"));
+});
+
 test("validate array bounds and literals before fetching", async () => {
   const read = fixture("six");
   for (const match of [[], Array(7).fill("x"), ["ok", " "], ["ok", 42]]) {
