@@ -80,9 +80,10 @@ def run(folder):
         expect("› [ ] Exa MCP", b" ")
         expect("› [2] Keenable · anonymous", b"j")
         expect("› [ ] Exa MCP", b"\x1b[A")
-        expect("Local PDF (HTTP): On", b"\t")
-        expect("Local PDF (HTTP): Off", b"p")
-        expect("› [ ] Exa MCP", b"j")
+        expect("Parallel: 1", b"p")
+        read = expect("Try in order", b"\t")
+        assert "Local PDF" not in read and "p Parallel" not in read
+        expect("› [ ] Exa MCP", b"pj")
         # Reorder a disabled reader, then disable the previous first reader.
         expect("› [ ] Exa MCP", b"J")
         expect("› [2] Jina Reader", b"k")
@@ -95,15 +96,17 @@ def run(folder):
         assert saved["read"] == ["jina", "keenable"]
         assert saved["menuOrder"]["search"][3:6] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["menuOrder"]["read"] == ["http", "jina", "exa-mcp", "keenable", "gh"]
-        assert saved["localPdf"] is False
+        assert "localPdf" not in saved and saved["width"] == 1
+        saved["localPdf"] = False
+        path.write_text(json.dumps(saved))
         menu = command("/scoped-search", "Esc Cancel")
         assert menu.index("[1] Parallel MCP") < menu.index("[ ] Exa MCP") < menu.index("[2] Keenable · anonymous")
         for row in ("[ ] Parallel Fast", "[ ] Keenable API", "[1] Parallel MCP", "[ ] Exa MCP"):
             expect("› " + row, b"j")
         expect("› [2] Exa MCP", b" ")
-        read = expect("Local PDF (HTTP): Off", b"\t")
+        read = expect("Try in order", b"\t")
         assert read.index("[ ] HTTP") < read.index("[1] Jina") < read.index("[ ] Exa MCP")
-        expect("› [1] HTTP", b" ")
+        expect("› [1] HTTP", b"p ")
         # Pi may coalesce identical notifications on consecutive saves.
         os.write(fd, b"\r")
         end = time.monotonic() + 3
@@ -112,6 +115,7 @@ def run(folder):
         saved = json.loads(path.read_text())
         assert saved["search"] == ["parallel-mcp", "exa-mcp", "keenable"]
         assert saved["read"] == ["http", "jina", "keenable"]
+        assert saved["localPdf"] is False and saved["width"] == 1
         # Explicit JSON takes precedence over display metadata, including empty scopes.
         saved["search"] = ["keenable", "exa-mcp"]
         saved["read"] = []
@@ -119,8 +123,7 @@ def run(folder):
         menu = command("/scoped-search", "Esc Cancel")
         assert menu.index("[1] Keenable · anonymous") < menu.index("[2] Exa MCP")
         expect("› [1] Exa Lite", b" ")
-        expect("Local PDF (HTTP): Off", b"\t")
-        expect("Local PDF (HTTP): On", b"p")
+        expect("Try in order", b"\t")
         os.write(fd, b"\x1b")
         time.sleep(0.35)
         assert json.loads(path.read_text()) == saved

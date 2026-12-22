@@ -90,7 +90,6 @@ export default function (pi: ExtensionAPI) {
       const apply = await ctx.ui.custom<boolean>((tui, theme, _keys, done) => {
         let kind: "search" | "read" = "search",
           cursor = 0;
-        const pdfEnabled = () => config.localPdf !== false;
         let hint = "";
         return {
           invalidate() {},
@@ -108,9 +107,7 @@ export default function (pi: ExtensionAPI) {
               cursor = (cursor + 1) % options.length;
             } else if (data === " ") {
               options[cursor].enabled = !options[cursor].enabled;
-            } else if (matchesKey(data, "p") && kind === "read") {
-              config.localPdf = !pdfEnabled();
-            } else if (matchesKey(data, "p")) {
+            } else if (matchesKey(data, "p") && kind === "search") {
               config.width = config.width === "auto" ? 1 : config.width === 3 ? "auto" : config.width + 1;
             } else {
               const up = matchesKey(data, Key.shift(Key.up)) || matchesKey(data, Key.shift("k"));
@@ -132,7 +129,7 @@ export default function (pi: ExtensionAPI) {
             const mode =
               kind === "search"
                 ? "Parallel: " + (config.width === "auto" ? "Auto" : config.width)
-                : "Try in order   p Local PDF (HTTP): " + (pdfEnabled() ? "On" : "Off");
+                : "Try in order";
             return [
               theme.fg("accent", "Pi Search   " + page + "   " + mode),
               ...menu[kind].map(({ id, enabled }, i) => {
