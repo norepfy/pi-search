@@ -82,6 +82,31 @@ export function pageCache(fetchPage = direct, now = Date.now) {
   };
 }
 
+function charset(type) {
+  return type?.match(/(?:^|;)\s*charset\s*=\s*["']?\s*([^"'\s;]+)/i)?.[1];
+}
+
+async function pageEncoding(bytes, type, html) {
+  const bom = bytes.toString("hex", 0, 3);
+  if (bom === "efbbbf") return "utf-8";
+  if (bom.startsWith("fffe")) return "utf-16le";
+  if (bom.startsWith("feff")) return "utf-16be";
+  const header = charset(type);
+  if (header || !html) return header;
+
+  // HTML encoding declarations belong in the first 1024 bytes. Parse tags,
+  // not charset-like strings inside comments, scripts or unrelated metadata.
+  const { DomUtils, parseDocument } = await import("htmlparser2");
+  const head = parseDocument(bytes.toString("latin1", 0, 1024));
+  for (const { attribs } of DomUtils.getElementsByTagName("meta", head)) {
+    if (attribs.charset) return attribs.charset;
+    if (attribs["http-equiv"]?.toLowerCase() === "content-type") {
+      const encoding = charset(attribs.content);
+      if (encoding) return encoding;
+    }
+  }
+}
+
 // Pin the socket to a validated address, including after every redirect.
 async function direct(url, signal, depth = 0, policy = {}) {
   if (localOnly(url)) policy.ttl = 0;
@@ -144,9 +169,11 @@ async function direct(url, signal, depth = 0, policy = {}) {
   }
   const bytes = Buffer.concat(chunks);
   if (pdf) return pdfText(bytes, signal);
-  const text = bytes.toString();
-  if (!type.includes("html")) return text;
-  return { html: text };
+  const html = /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type);
+  // Unsupported labels or malformed bytes must fall through to the next reader, not enter the cache.
+  const encoding = await pageEncoding(bytes, type, html);
+  const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  return html ? { html: text } : text;
 }
 
 // On a script-only shell, try public article metadata or repeated attributed
@@ -377,6 +404,7 @@ function matchingText(text, terms, limit, seen, paged) {
   return [excerpts(text, first), excerpts(text, rest)];
 }
 
+/** @param {{url: string, match?: string | string[], offset?: number, reader?: string, limit?: number}} params */
 export async function readPage({ url: value, match, offset = 0, reader, limit }, config, parent, cache, files, output) {
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
     throw Error("limit must be a positive integer");

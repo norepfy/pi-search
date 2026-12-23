@@ -86,10 +86,10 @@ async function mcp(endpoint, name, args, signal) {
 }
 
 // This is a local presence check, never a network probe or an OAuth refresh.
-export function credential(id, config, stored = () => undefined, env = process.env) {
+export function credential(id, config, stored, env = process.env) {
   if (anonymousSources.includes(id)) return { label: "Key free" };
   if (id === "codex") {
-    return { label: stored("openai-codex")?.type === "oauth" ? "Signed in via Pi" : "Not signed in" };
+    return { label: stored?.("openai-codex")?.type === "oauth" ? "Signed in via Pi" : "Not signed in" };
   }
   const provider = id.split("-")[0];
   const valid = (key) => typeof key === "string" && key.trim() && !key.startsWith("$");
@@ -98,10 +98,11 @@ export function credential(id, config, stored = () => undefined, env = process.e
   const fromEnv = env[provider.toUpperCase() + "_API_KEY"];
   if (valid(fromEnv)) return { label: "Key set in env", key: fromEnv.trim() };
   if (provider === "openai" || provider === "deepseek") {
-    const pi = stored(provider);
-    if (pi?.type === "api_key" && valid(pi.key) && !pi.key.startsWith("!")) {
+    const pi = stored?.(provider);
+    if (pi?.type === "api_key" && valid(pi.key) && !pi.key.trim().startsWith("!")) {
       return { label: "Key set in Pi", key: pi.key.trim() };
     }
+    if (provider === "deepseek") return { label: "Pi · checked on use", resolveViaPi: provider };
   }
   return { label: "Key missing" };
 }
@@ -152,9 +153,8 @@ function citations(output) {
 
 export async function lookup(id, query, n, config, ctx, signal) {
   const key = async () => {
-    const value =
-      credential(id, config, ctx?.stored).key ??
-      (id === "deepseek" ? await ctx?.modelRegistry?.getApiKeyForProvider("deepseek") : undefined);
+    const { key, resolveViaPi } = credential(id, config, ctx?.stored);
+    const value = resolveViaPi ? await ctx?.modelRegistry?.getApiKeyForProvider(resolveViaPi) : key;
     if (!value) throw Error("Missing key");
     return value;
   };

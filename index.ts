@@ -13,14 +13,15 @@ export default function (pi: ExtensionAPI) {
   let cache = pageCache(),
     queries = searchCache();
   let files: ReturnType<typeof extractionFiles> | undefined;
-  pi.on("session_shutdown", async () => {
-    await files?.close();
+  function resetSession() {
+    const closing = files?.close();
     files = undefined;
-  });
-  pi.on("session_start", () => {
     cache = pageCache();
     queries = searchCache();
-  });
+    return closing;
+  }
+  pi.on("session_shutdown", resetSession);
+  pi.on("session_start", resetSession);
   const path = join(getAgentDir(), "pi-search.json");
   pi.registerTool({
     name: "search",
@@ -130,6 +131,7 @@ export default function (pi: ExtensionAPI) {
             tui.requestRender();
           },
           render(width: number) {
+            const labels: Record<string, string> = catalogs[kind];
             let rank = 0;
             const page = kind === "search" ? "[Search]   Read" : " Search   [Read]";
             const mode =
@@ -143,7 +145,7 @@ export default function (pi: ExtensionAPI) {
                   (cursor === i ? "› " : "  ") +
                   (enabled ? "[" + ++rank + "]" : "[ ]") +
                   " " +
-                  catalogs[kind][id] +
+                  labels[id] +
                   (kind === "search" ? " · " + status.get(id) : id === "gh" ? " · " + gh : "");
                 return theme.fg(cursor === i ? "accent" : enabled ? "text" : "dim", line);
               }),
