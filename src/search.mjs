@@ -415,7 +415,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
     ),
   ];
   if (!queries.length || queries.length > 4 || !config.search.length)
-    throw Error("Provide 1–4 queries and enable search in /scoped-search.");
+    throw Error("Provide 1–4 queries and enable search in /setup-search.");
   const n = params.limit ?? (queries.length > 1 ? 5 : 3);
   // Reserve enough of the output budget for each query, even if the first is verbose.
   const budget = Math.floor(((config.maxChars ?? 6000) + 1) / queries.length);

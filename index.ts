@@ -66,7 +66,7 @@ export default function (pi: ExtensionAPI) {
       return result(await readPage(params, load(path), signal, cache, files, { maxBytes, maxLines: DEFAULT_MAX_LINES }));
     },
   });
-  pi.registerCommand("scoped-search", {
+  pi.registerCommand("setup-search", {
     description: "Enable and order search sources and readers",
     async handler(_, ctx) {
       if (!ctx.hasUI) {

@@ -13,7 +13,7 @@ pi install .
 
 本地安装直接使用该目录。更新时替换目录内容并重新运行 `npm ci --omit=dev`，然后重启 Pi。需要 Pi 管理更新时，可改用 `pi install git:github.com/norepfy/pi-search`，但会克隆完整仓库。
 
-## /scoped-search
+## /setup-search
 
 Tab 切换搜索与读取，↑↓ 或 `j` / `k` 选择，空格只切换启用状态，不移动行。默认按推荐顺序排列，凭证状态不影响位置。用 Shift+方向键或 `J` / `K` 移动任意服务，关闭的项也能排序。数字表示已启用服务的调用顺序。`p` 在 Search 页切换并行模式（Auto / 1 / 2 / 3）。Enter 保存，Esc 取消。下一次工具调用生效，已发出的请求不会撤回。
 

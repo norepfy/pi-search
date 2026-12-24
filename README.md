@@ -13,7 +13,7 @@ pi install .
 
 Local installation points directly to that directory. To update, replace the files, rerun `npm ci --omit=dev`, and restart Pi. If you want Pi to manage updates, use `pi install git:github.com/norepfy/pi-search` instead (clones the full repository).
 
-## `/scoped-search`
+## `/setup-search`
 
 - `Tab` switches between Search and Read; `↑`/`↓` or `j`/`k` moves; `Space` toggles the enabled state without moving rows.
 - Default order follows the recommended ranking regardless of credential status. `Shift+Arrow` or `J`/`K` reorders any service, including disabled ones. Numbers show call order among enabled services.

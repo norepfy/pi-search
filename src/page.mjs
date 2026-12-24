@@ -411,7 +411,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
   const ceiling = config.maxChars ?? Infinity;
   const size = Math.min(limit ?? Infinity, ceiling);
   if (reader !== undefined && !config.read.includes(reader))
-    throw Error("Reader not enabled. Check /scoped-search.");
+    throw Error("Reader not enabled. Check /setup-search.");
   if (Array.isArray(match)) {
     if (!match.length || match.length > 6 || ![...match].every((term) => typeof term === "string" && term.trim()))
       throw Error("match must contain 1–6 non-empty strings");
@@ -541,6 +541,6 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
     throw Error("Invalid or non-public URL");
   }
   if (missing) throw Error(missing + " Verify another URL before citing.");
-  if (!failed.length) throw Error("No applicable reader in /scoped-search");
+  if (!failed.length) throw Error("No applicable reader in /setup-search");
   throw Error("Read failed: " + failed.join(", ") + (pdfFailure ? " (" + pdfFailure + ")" : ""));
 }
