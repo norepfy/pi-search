@@ -93,10 +93,10 @@ export function credential(id, config, stored, env = process.env) {
   }
   const provider = id.split("-")[0];
   const valid = (key) => typeof key === "string" && key.trim() && !key.startsWith("$");
-  const explicit = config.apiKeys?.[provider];
-  if (valid(explicit)) return { label: "Key set in JSON", key: explicit.trim() };
   const fromEnv = env[provider.toUpperCase() + "_API_KEY"];
   if (valid(fromEnv)) return { label: "Key set in env", key: fromEnv.trim() };
+  const explicit = config.apiKeys?.[provider];
+  if (valid(explicit)) return { label: "Key set in JSON", key: explicit.trim() };
   if (provider === "openai" || provider === "deepseek") {
     const pi = stored?.(provider);
     if (pi?.type === "api_key" && valid(pi.key) && !pi.key.trim().startsWith("!")) {
@@ -374,6 +374,37 @@ function sourceBatches({ search, width }, sources) {
   return batches;
 }
 
+function formatHits(rows, query, budget) {
+  // Reserve whole citations in rank order before spending anything on evidence.
+  const selected = [];
+  for (const row of rows) {
+    const label = `[${row.id}] `;
+    const cost = label.length + 1 + row.url.length + (selected.length ? 1 : 0);
+    if (cost > budget) continue;
+    budget -= cost;
+    selected.push({ row, label });
+  }
+  if (!selected.length)
+    return rows.find((r) => r.url.length <= budget)?.url ?? "No complete URL fits this query's maxChars budget.";
+
+  const excerpts = new Set();
+  const lines = selected.map(({ row, label }) => {
+    const title = budget ? clip(row.title, budget) : "";
+    budget -= title.length;
+    return label + title + "\n" + row.url;
+  });
+  for (const [i, { row }] of selected.entries()) {
+    if (budget <= 1) break;
+    const snippet = excerpt(row.snippet, query, i ? 230 : 560);
+    if (!snippet || excerpts.has(snippet) || snippet === row.title) continue;
+    excerpts.add(snippet);
+    const extra = "\n" + clip(snippet, budget - 1);
+    lines[i] += extra;
+    budget -= extra.length;
+  }
+  return lines.join("\n");
+}
+
 export async function search(params, config, ctx, signal, run = lookup) {
   const queries = [
     ...new Set(
@@ -390,7 +421,9 @@ export async function search(params, config, ctx, signal, run = lookup) {
   const budget = Math.floor(((config.maxChars ?? 6000) + 1) / queries.length);
   const batches = sourceBatches(config, params.sources);
   const sections = await Promise.all(
-    queries.map(async (q) => {
+    queries.map(async (q, i) => {
+      const heading = queries.length > 1 ? "#" + (i + 1) + "\n" : "";
+      const available = budget - 1 - heading.length;
       const failures = [];
       for (const batch of batches) {
         signal?.throwIfAborted();
@@ -418,28 +451,22 @@ export async function search(params, config, ctx, signal, run = lookup) {
             return [];
           }),
         );
-        const excerpts = new Set();
         const seen = new Set(),
-          lines = [];
-        for (let j = 0; j < n && lines.length < n; j++)
+          rows = [];
+        for (let j = 0; j < n && rows.length < n; j++)
           for (const group of groups) {
-            if (lines.length >= n) break;
+            if (rows.length >= n) break;
             const r = group.find((hit) => !seen.has(hit.url));
             if (!r) continue;
             seen.add(r.url);
-            const snippet = excerpt(r.snippet, q, lines.length ? 230 : 560);
-            const repeat = excerpts.has(snippet) || snippet === r.title;
-            excerpts.add(snippet);
-            lines.push(`[${r.id}] ${r.title}\n${r.url}` + (snippet && !repeat ? "\n" + snippet : ""));
+            rows.push(r);
           }
-        if (lines.length) return lines.join("\n");
+        if (rows.length) return heading + formatHits(rows, q, available);
       }
-      return failures.join("; ");
+      return heading + clip(failures.join("; "), available);
     }),
   );
-  return sections
-    .map((s, i) => clip((sections.length > 1 ? "#" + (i + 1) + "\n" : "") + s, budget - 1))
-    .join("\n");
+  return sections.join("\n");
 }
 
 export function clip(text, n) {

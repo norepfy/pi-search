@@ -64,7 +64,7 @@ HTTP 自动在本地解析 PDF，无需安装系统工具。HTTP 直连遇到 `a
 
 搜索 ID：exa-mcp、parallel-mcp、keenable、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex、openai。菜单只在本地检查配置，不会发出验证请求。已配置不代表授权有效、有余额或模型可用。
 
-密钥来自显式 apiKeys（键为小写服务商名，如 exa，值为密钥本身）或标准环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY。推荐环境变量。OpenAI 和 DeepSeek 也可使用 Pi 同名 API Key。
+标准环境变量优先于 JSON 中的 apiKeys（键为小写服务商名，如 exa）。支持的环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY。两者都未设置时，OpenAI 和 DeepSeek 可使用 Pi 同名 API Key。
 
 codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits 渠道，默认关闭。仅在明确勾选后参与搜索和回退，按调用及 token 计费。可在 pi-search.json 顶层设置 `"openaiModel": "gpt-5-mini"`（默认值），需选择项目有权使用、支持 Responses 联网搜索的模型。
 
