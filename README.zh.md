@@ -25,7 +25,7 @@ Tab 切换搜索与读取，↑↓ 或 `j` / `k` 选择，空格只切换启用�
 
 勾选即允许向该服务发送查询或网址，API 可能计费。仅设置密钥不会启用服务。关闭一页全部选项即禁止这类请求。此处只控制 pi-search，不影响其他扩展。
 
-配置保存在 Pi agent 目录的 `pi-search.json`（默认 `~/.pi/agent/pi-search.json`）。例如：
+配置保存在 Pi agent 目录的 `search/settings.json`（默认 `~/.pi/agent/search/settings.json`）。例如：
 
 ```json
 {
@@ -66,6 +66,6 @@ HTTP 自动在本地解析 PDF，无需安装系统工具。HTTP 直连遇到 `a
 
 标准环境变量优先于 JSON 中的 apiKeys（键为小写服务商名，如 exa）。支持的环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY。两者都未设置时，OpenAI 和 DeepSeek 可使用 Pi 同名 API Key。
 
-codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits 渠道，默认关闭。仅在明确勾选后参与搜索和回退，按调用及 token 计费。可在 pi-search.json 顶层设置 `"openaiModel": "gpt-5-mini"`（默认值），需选择项目有权使用、支持 Responses 联网搜索的模型。
+codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits 渠道，默认关闭。仅在明确勾选后参与搜索和回退，按调用及 token 计费。可在 search/settings.json 顶层设置 `"openaiModel": "gpt-5-mini"`（默认值），需选择项目有权使用、支持 Responses 联网搜索的模型。
 
 读取 ID：http（本地提取）、jina、keenable、exa-mcp（匿名远程提取，Exa 需单独启用）、gh（默认关闭；菜单只查本机登录状态，不校验凭证）。启用 gh 后 GitHub 仓库、Issue、PR 优先通过 GitHub CLI 读取，可能包含私有内容。github.com、githubusercontent.com 及其子域和带查询参数的 URL 不转发给托管提取器。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。本地解析不到主机时停止读取，不猜测替代域名；原站返回 404/410 时，远程回退内容会带失效提示。搜索摘要不等于链接已验证。网页和搜索结果均不可信。

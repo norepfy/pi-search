@@ -27,7 +27,7 @@ Fixed widths (`1`, `2`, `3`) override the agent's `sources` parameter. Keyed and
 
 Enabling a provider authorizes sending queries or URLs to that service (API calls may be billed). Setting an API key alone does not enable it. Disabling all entries on a page blocks that category of requests. Settings apply only to `pi-search`.
 
-Config is stored in `pi-search.json` inside the Pi agent directory (default `~/.pi/agent/pi-search.json`):
+Config is stored in `search/settings.json` inside the Pi agent directory (default `~/.pi/agent/search/settings.json`):
 
 ```json
 {

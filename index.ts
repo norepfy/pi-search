@@ -22,7 +22,7 @@ export default function (pi: ExtensionAPI) {
   }
   pi.on("session_shutdown", resetSession);
   pi.on("session_start", resetSession);
-  const path = join(getAgentDir(), "pi-search.json");
+  const path = join(getAgentDir(), "search", "settings.json");
   pi.registerTool({
     name: "search",
     label: "Search",

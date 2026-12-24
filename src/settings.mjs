@@ -10,7 +10,7 @@ export function load(path) {
   try {
     json = readFileSync(path, "utf8");
   } catch (e) {
-    if (e.code !== "ENOENT") throw Error("Cannot read pi-search.json");
+    if (e.code !== "ENOENT") throw Error("Cannot read search/settings.json");
   }
   try {
     const raw = JSON.parse(json ?? "{}");
@@ -39,7 +39,7 @@ export function load(path) {
       throw Error();
     return config;
   } catch {
-    throw Error("Invalid pi-search.json: check search/read IDs, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
+    throw Error("Invalid search/settings.json: check search/read IDs, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
   }
 }
 
