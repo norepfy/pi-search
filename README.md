@@ -14,6 +14,15 @@ Default search chain: **Exa MCP → Parallel MCP → Keenable** ([ranking basis]
 
 ## Install
 
+```sh
+pi install npm:pi-buff-search
+```
+
+Choose one source (Git alternative, also used by `pibuff`: `pi install git:github.com/norepfy/pi-search`, which clones the full repo). Before switching sources, remove the old one first in its original scope (`pi remove npm:pi-buff-search` or `pi remove git:github.com/norepfy/pi-search`).
+
+<details>
+<summary>Install from a lightweight ZIP instead</summary>
+
 [Download the lightweight ZIP](https://github.com/norepfy/pi-search/archive/refs/heads/main.zip) (no benchmarks, tests, or Git history), extract it to a permanent directory, and run inside `pi-search-main`:
 
 ```sh
@@ -21,11 +30,9 @@ npm ci --omit=dev
 pi install .
 ```
 
-To update a local install, replace the files, rerun `npm ci --omit=dev`, and restart Pi. For Pi-managed updates (clones the full repo):
+To update a local install, replace the files, rerun `npm ci --omit=dev`, and restart Pi.
 
-```sh
-pi install git:github.com/norepfy/pi-search
-```
+</details>
 
 ## Quick example: `read_page`
 

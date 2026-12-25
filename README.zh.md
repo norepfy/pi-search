@@ -14,6 +14,15 @@
 
 ## 安装
 
+```sh
+pi install npm:pi-buff-search
+```
+
+仅选择一种来源（Git 备选，也是 `pibuff` 使用的来源：`pi install git:github.com/norepfy/pi-search`，会克隆完整仓库）。切换来源前，请先在原安装范围移除旧来源（`pi remove npm:pi-buff-search` 或 `pi remove git:github.com/norepfy/pi-search`）。
+
+<details>
+<summary>改用轻量 ZIP 安装</summary>
+
 [下载轻量 ZIP](https://github.com/norepfy/pi-search/archive/refs/heads/main.zip)（不含实验数据、测试和 Git 历史），解压到长期保留的目录，在 `pi-search-main` 内运行：
 
 ```sh
@@ -21,11 +30,9 @@ npm ci --omit=dev
 pi install .
 ```
 
-本地安装更新时替换文件、重跑 `npm ci --omit=dev` 并重启 Pi。需要 Pi 管理更新（克隆完整仓库）：
+本地安装更新时替换文件、重跑 `npm ci --omit=dev` 并重启 Pi。
 
-```sh
-pi install git:github.com/norepfy/pi-search
-```
+</details>
 
 ## 示例：`read_page`
 

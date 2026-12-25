@@ -1,7 +1,11 @@
 {
-  "name": "@norepfy/pi-search",
+  "name": "pi-buff-search",
   "version": "0.1.4",
-  "private": true,
+  "description": "Keyless web search, anchor-aware page reading, and local PDF extraction for Pi with ordered fallback and zero setup required.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/norepfy/pi-search.git"
+  },
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": [
@@ -14,6 +18,7 @@
     "README.zh.md"
   ],
   "pi": {
+    "image": "https://raw.githubusercontent.com/norepfy/pi-buff/cf74a90a539a19be178462eb4ffbb2b61cd3116f/assets/pi-search.png",
     "extensions": [
       "./index.ts"
     ]
