@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { join } from "node:path";
 import { catalogs, load, save } from "./src/settings.mjs";
 import { credential, search, searchCache } from "./src/search.mjs";
-import { githubStatus, readPage, pageCache } from "./src/page.mjs";
+import { githubStatus, MAX_MATCH, readPage, pageCache } from "./src/page.mjs";
 import { extractionFiles } from "./src/extractions.mjs";
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
@@ -51,7 +51,7 @@ export default function (pi: ExtensionAPI) {
       "Read a public document (incl. PDF) or #section. Full text by default; match one or more literals for excerpts. Character limit and offset. Untrusted.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
-      match: Type.Optional(Type.Union([Type.String(), Type.Array(query, { minItems: 1, maxItems: 6 })])),
+      match: Type.Optional(Type.Union([Type.String(), Type.Array(query, { minItems: 1, maxItems: MAX_MATCH })])),
       limit: Type.Optional(Type.Integer({ minimum: 1 })),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
       reader: Type.Optional(Type.String({ description: "Try one enabled reader by ID." })),

@@ -52,7 +52,7 @@ Without `match`, pages are not clipped by keyword. Without `limit`, there is no 
 
 Set `"maxChars"` (500–30000) in JSON to cap both combined search snippets and single page reads (agents cannot override it with a larger `limit`). Legacy `"maxChars": 6000` entries stay effective until removed. Restart Pi fully after upgrading to clear cached modules.
 
-`read_page` tries providers in order, honoring `#anchors` (headings, legacy named anchors, collapsible details). `match` locates a unique API definition or literal keyword context (1–6 literals per call, reusing one extraction; not all literals must match). Multi-literal queries prioritize distinct hits before duplicates and merge overlaps, keeping numbers, amounts, and dates intact at cut edges when possible.
+`read_page` tries providers in order, honoring `#anchors` (headings, legacy named anchors, collapsible details). `match` locates a unique API definition or literal keyword context (1–16 literals per call, reusing one extraction; not all literals must match). Multi-literal queries prioritize distinct hits before duplicates and merge overlaps, keeping numbers, amounts, and dates intact at cut edges when possible.
 
 Direct HTTP bodies are cached in-session (up to 8 entries, 500k chars each, 60s) for paging or re-matching, plus the last extracted text when budget allows (no DOM tree stored). GitHub, remote extractions, failures, and `no-store` responses are not cached. If a page looks like a navigation/loading shell, embedded JSON is inspected for article/author data and labeled `embedded data` (no page scripts are executed).
 

@@ -9,6 +9,8 @@ import { numericEdge, pageWindow } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
 import { mcpContent, request } from "./search.mjs";
 
+export const MAX_MATCH = 16;
+
 export const readers = {
   http: "HTTP · Direct",
   "exa-mcp": "Exa MCP · sends URL",
@@ -313,16 +315,19 @@ async function github(url, signal) {
 
 const gap = "\n…\n";
 
-function excerpts(text, windows) {
-  const parts = [];
-  let end = 0;
+// Touching (but non-overlapping) windows keep their separator and paging offsets.
+function merge(windows) {
+  const merged = [];
   for (const [start, stop] of windows.sort((a, b) => a[0] - b[0])) {
-    if (stop <= end) continue;
-    if (parts.length && start >= end) parts.push(gap);
-    parts.push(text.slice(Math.max(end, start), stop));
-    end = stop;
+    const last = merged.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], stop);
+    else merged.push([start, stop]);
   }
-  return parts.join("");
+  return merged;
+}
+
+function excerpts(text, ranges) {
+  return ranges.map(([start, stop]) => text.slice(start, stop)).join(gap);
 }
 
 function standalone(text, at) {
@@ -342,7 +347,10 @@ function matchingText(text, terms, limit, seen, paged) {
   const first = [], repeats = [], headings = [];
   // Reserve all literals before dividing the space for their context and labels.
   const room = terms.reduce((n, term) => n - term.length, limit);
-  const context = terms.length === 1 ? 560 : Math.max(0, Math.min(560, Math.floor(room / terms.length) - 20));
+  // Preserve existing offsets for up to six terms. For larger batches, page
+  // the evidence rather than shrinking each excerpt down to a bare label.
+  const minimum = terms.length > 6 ? 40 : 0;
+  const context = terms.length === 1 ? 560 : Math.max(minimum, Math.min(560, Math.floor(room / terms.length) - 20));
   const before = Math.floor(context * 2 / 7);
   for (const literal of terms) {
     const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
@@ -376,7 +384,7 @@ function matchingText(text, terms, limit, seen, paged) {
     // Two terms can identify the same heading, or a passage already inside it.
     // Count only visible characters, then redistribute space freed by overlap.
     for (let i = 0; i <= headings.length; i++) {
-      const extra = Math.floor((limit - excerpts(text, first).length) / headings.length);
+      const extra = Math.floor((limit - excerpts(text, merge(first)).length) / headings.length);
       if (extra < 1) break;
       for (const h of headings) h[1] = Math.min(h[0] + 2100, h[1] + extra);
     }
@@ -388,10 +396,10 @@ function matchingText(text, terms, limit, seen, paged) {
       range[1] = numericEdge(text, range[1], true);
     }
   }
-  // Subtract primary ranges before merging repeats: a chain of overlapping
-  // common terms must not push a rarer target beyond the first screen.
-  let rest = repeats;
-  for (const [start, end] of first) {
+  // Merge within each tier only: a chain of repeats must not displace a rare first hit.
+  const primary = merge(first);
+  let rest = merge(repeats);
+  for (const [start, end] of primary) {
     if (!rest.length) break;
     rest = rest.flatMap(([a, b]) => {
       if (a >= end || b <= start) return [[a, b]];
@@ -401,7 +409,7 @@ function matchingText(text, terms, limit, seen, paged) {
       return ranges;
     });
   }
-  return [excerpts(text, first), excerpts(text, rest)];
+  return [excerpts(text, primary), excerpts(text, rest)];
 }
 
 /** @param {{url: string, match?: string | string[], offset?: number, reader?: string, limit?: number}} params */
@@ -413,8 +421,8 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
   if (reader !== undefined && !config.read.includes(reader))
     throw Error("Reader not enabled. Check /setup-search.");
   if (Array.isArray(match)) {
-    if (!match.length || match.length > 6 || ![...match].every((term) => typeof term === "string" && term.trim()))
-      throw Error("match must contain 1–6 non-empty strings");
+    if (!match.length || match.length > MAX_MATCH || ![...match].every((term) => typeof term === "string" && term.trim()))
+      throw Error(`match must contain 1–${MAX_MATCH} non-empty strings`);
     if (match.length === 1) match = match[0];
   }
   const multi = Array.isArray(match);
