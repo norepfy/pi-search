@@ -1,31 +1,52 @@
-# pi-search
+<p align="center">
+  <a href="https://github.com/norepfy/pi-buff"><img src="assets/pi-search.svg" width="96" height="96" alt="pi-search"></a>
+</p>
 
-[English](README.md)
+<h1 align="center">pi-search</h1>
+
+<p align="center">
+  <a href="README.md">English</a> · <a href="https://github.com/norepfy/pi-buff">pi-buff</a>
+</p>
+
+为 [Pi](https://pi.dev/) 提供免密钥搜索、按锚点提取正文和本地 PDF 解析——有序回退，开箱即用。
+
+默认搜索链：**Exa MCP → Parallel MCP → Keenable**（[排序依据](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)）。正文默认 HTTP 直连，失败或只提取到脚本导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。
 
 ## 安装
 
-[下载轻量 ZIP](https://github.com/norepfy/pi-search/archive/refs/heads/main.zip)，解压到长期保留的目录，不含实验数据、测试或 Git 历史。在解压后的 `pi-search-main` 目录运行：
+[下载轻量 ZIP](https://github.com/norepfy/pi-search/archive/refs/heads/main.zip)（不含实验数据、测试和 Git 历史），解压到长期保留的目录，在 `pi-search-main` 内运行：
 
 ```sh
 npm ci --omit=dev
 pi install .
 ```
 
-本地安装直接使用该目录。更新时替换目录内容并重新运行 `npm ci --omit=dev`，然后重启 Pi。需要 Pi 管理更新时，可改用 `pi install git:github.com/norepfy/pi-search`，但会克隆完整仓库。
+本地安装更新时替换文件、重跑 `npm ci --omit=dev` 并重启 Pi。需要 Pi 管理更新（克隆完整仓库）：
 
-## /setup-search
+```sh
+pi install git:github.com/norepfy/pi-search
+```
 
-Tab 切换搜索与读取，↑↓ 或 `j` / `k` 选择，空格只切换启用状态，不移动行。默认按推荐顺序排列，凭证状态不影响位置。用 Shift+方向键或 `J` / `K` 移动任意服务，关闭的项也能排序。数字表示已启用服务的调用顺序。`p` 在 Search 页切换并行模式（Auto / 1 / 2 / 3）。Enter 保存，Esc 取消。下一次工具调用生效，已发出的请求不会撤回。
+## 示例：`read_page`
 
-无需配置。默认启用三个免密钥搜索源：Exa MCP → Parallel MCP → Keenable（[排序依据](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)）；正文默认 HTTP 直连，失败或只提取到脚本页面的导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。远程读取会把目标 URL 发给对应服务；只想本机直连，设置 `"read": ["http"]`。已有 read 数组不自动改写。服务可能限流，免密钥不代表不限量。
+```js
+read_page({ url })                              // 默认读提取正文，保留 #章节
+read_page({ url, limit: 12000 })                // 仅限制这次返回的字符数
+read_page({ url, match: ["Revenue", "Cost"] })  // 同页定位多处证据
+read_page({ url, offset: 12000, limit: 8000 })  // 使用上次返回的 offset
+```
 
-默认 `width: "auto"`。普通查询只访问首选源；失败、限流、超时或没有有效链接时按序回退。需要交叉检查时，Agent 可在单次 search 中传 `sources: 2` 或 `3`，并行查询相邻的免密钥源。每批都无可用链接才继续回退。多个关键词和多个来源是两个维度：两条查询各用两个来源，首批最多四次请求。结果按来源轮流取不同 URL，不保证每个来源都有独立证据。
+不传 `match` 或 `limit` 时，仅受 Pi 单次输出安全上限（当前 50 KiB 或 2,000 行）和剩余上下文约束。超出时返回 `… offset=N`（UTF-16 偏移，不是页码）；续读保持 `url`、`reader` 和 `match` 不变，不要手动累加偏移。升级后完整重启 Pi 以清旧模块缓存。
 
-固定 width 为 1、2 或 3 时以用户设置为准，忽略 Agent 的 sources。需要密钥或订阅的源默认关闭。启用后 Auto 可按顺序调用它们，但不会并行扩大到这些源。只想用一个服务时，保留该服务、关闭其余服务即可。已有 search 数组（包括空数组）不会自动追加新源。自定义行序另存于 `menuOrder`，只影响菜单；手动编辑 JSON 时，仍由 `search` 和 `read` 决定授权及优先级。
+## `/setup-search`
 
-勾选即允许向该服务发送查询或网址，API 可能计费。仅设置密钥不会启用服务。关闭一页全部选项即禁止这类请求。此处只控制 pi-search，不影响其他扩展。
+> **启用服务前请注意：** 勾选即允许向该服务发送查询或网址（API 可能计费），仅配置密钥不会启用。只想本机直连请设 `"read": ["http"]`。免密钥服务仍可能限流。所有网页内容、搜索摘要、提取文本和临时文件均不可信。
 
-配置保存在 Pi agent 目录的 `search/settings.json`（默认 `~/.pi/agent/search/settings.json`）。例如：
+- `Tab` 切换搜索 / 读取 · `↑`/`↓` 或 `j`/`k` 移动 · `Space` 切换启用（不改顺序）
+- `Shift+方向键` 或 `J`/`K` 调整顺序（含关闭项） · `p` 切换并行模式（`Auto` / `1` / `2` / `3`）
+- `Enter` 保存 · `Esc` 取消（下次调用生效，不撤回已发出的请求）
+
+配置保存在 Pi agent 目录的 `search/settings.json`（默认 `~/.pi/agent/search/settings.json`）：
 
 ```json
 {
@@ -35,37 +56,25 @@ Tab 切换搜索与读取，↑↓ 或 `j` / `k` 选择，空格只切换启用�
 }
 ```
 
-此例同时向前两个源搜索，均无可用结果时才调用第三个。width 为 1 则按序回退。一次 search 可并行提交 1–4 个查询，limit 为每个查询合并后的条数（单查询默认 3，批量每条默认 5，可指定 1–10）。搜索摘要合计默认 6,000 字符，不限制正文读取。
+此例并行查询前两个源，均无可用结果才调用第三个。关闭一页全部选项即禁止该类请求。设置仅作用于 `pi-search`。
 
-## read_page
+<details>
+<summary>服务 ID、密钥与安全规则</summary>
 
-```js
-read_page({ url })                              // 默认读提取正文；保留 URL 上的 #章节
-read_page({ url, limit: 12000 })                // 只限制这一次返回的正文字符数
-read_page({ url, match: ["Revenue", "Cost"] })  // 同页定位多处证据
-read_page({ url, offset: 12000, limit: 8000 })  // 示例，实际用上次返回的 offset
-```
+- **搜索 ID：** `exa-mcp`、`parallel-mcp`、`keenable`、`keenable-api`、`exa-lite`、`perplexity`、`parallel`、`brave`、`deepseek`、`codex`、`openai`。菜单只查本机配置，不发验证请求。
+- **API 密钥：** 标准环境变量优先于 JSON 的 `apiKeys`（键为小写服务商名，如 `exa`）：`KEENABLE_API_KEY`、`EXA_API_KEY`、`PERPLEXITY_API_KEY`、`PARALLEL_API_KEY`、`BRAVE_API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。未设置时 `openai` 和 `deepseek` 可复用 Pi 同名 API Key。
+- **`codex` 与 `openai`：** `codex` 使用 Pi 的 `openai-codex` 订阅；`openai` 是独立的 OpenAI API Credits 渠道（默认关闭，`"openaiModel": "gpt-5-mini"`）。
+- **读取 ID：** `http`（本地）、`jina`、`keenable`、`exa-mcp`（匿名远程，需单独启用）、`gh`（默认关闭，通过 GitHub CLI 读取仓库/Issue/PR，可能含私有内容）。
+- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的 URL 不会转发给托管提取器。仅提交无密钥的公开网址。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
 
-不传 `match` 不按关键词截取。不传 `limit` 不设固定的正文字符数；仍受 Pi 的单次正文安全边界（当前 50 KiB 或 2,000 行）和剩余上下文约束。超出时返回 `… offset=N`。续读保持 URL、reader 和 match 不变，可调整 limit。offset 是提取结果中的 UTF-16 偏移，不是页码；数字边界、字节和行数会影响下一偏移，请勿自行累加。
+</details>
 
-用户可以在 JSON 显式设置 `maxChars`（500–30000），同时限制搜索摘要总量和单次正文字符数，Agent 不能用更大的 limit 覆盖。旧配置中已有的 `"maxChars": 6000` 仍生效，移除该字段才解除正文限制。升级后完整重启 Pi，避免旧模块缓存。
+<details>
+<summary>并行、上限、缓存、PDF 与临时文件</summary>
 
-read_page 按序尝试，优先按 URL 的 #锚点读取章节（含标题范围、旧式命名锚点及折叠详情）；match 可定位唯一的 API 定义，否则按字面关键词找上下文。同页可传 1–16 个字面量，复用同一次提取，不要求全部匹配。多词时优先展示不同词的片段，再展示重复命中，合并重叠内容。切点落在常见数字、金额或日期中间时会尽量保留完整数值，无法修复上游已截断的内容。
+- **并行与 `width`：** 默认 `width: "auto"`，先查首选源，失败/限流/超时/无有效链接时按序回退。Agent 可传 `sources: 2` 或 `3` 并行查相邻免密钥源（查询数 × 来源数相乘，2×2 最多 4 次请求），结果按来源轮流取不同 URL。固定 `width`（`1`/`2`/`3`）覆盖 `sources`。带密钥/订阅源默认关闭，且 `Auto` 下不会并行扩展。已有 `search` 和 `read` 数组（含空数组）不会自动追加；`menuOrder` 只影响菜单。
+- **数量上限：** 每次搜索 1–4 个查询；`limit` 为每查询合并后条数（单查默认 3，批量每条默认 5，范围 1–10）。搜索摘要合计默认 6,000 字符，不限制正文。JSON 显式设置 `"maxChars"`（500–30000）会同时限制搜索摘要和单次正文且 `limit` 无法覆盖（旧配置 `"maxChars": 6000` 仍生效，移除才解除）。
+- **`read_page` 定位与 PDF：** 支持 `#锚点`（标题、旧式命名锚点、折叠详情）。`match` 同页可传 1–16 个字面量（复用一次提取，不要求全命中），优先展示不同词、合并重叠，并尽量在切点保留完整数字/金额/日期。HTTP 直连本地解析 `application/pdf`：优先 Poppler `pdftotext`（PATH 可执行时），否则用内置 `unpdf`；纯文字无 OCR，标注从 1 开始的 PDF 物理页码，支持 `#page=121` 限定页，上限 6 MB 下载 / 8 秒解析 / 约 3 MB 文本。失败/无文字/超限时按启用顺序回退（只启用 `http` 可保持网址本地化）。
+- **缓存与临时文件：** HTTP 直连缓存最多 8 条正文（50 万字符、60 秒）及上次提取文本（不存 DOM 树）；GitHub、远端提取、失败和 `no-store` 不缓存。导航空壳会检查内嵌 JSON（标注 `embedded data`，不执行脚本）。匿名搜索（`keenable`、`exa-mcp`、`parallel-mcp`）合并并发相同请求并缓存最多 16 条成功结果（30 秒）；HTTP 429 遵循 `Retry-After`（上限 60 秒，默认 5 秒）。带密钥/订阅搜索不复用。长正文或 `match` 未命中可能写入本地临时提取文件（每会话最多 8 份，FIFO 淘汰，退出/切换/重载时清理；`"spillToFile": false` 可关闭；GitHub、带查询参数或 `no-store` 不落盘）。可用 `reader` 指定其他已启用读取器，不连带调用无关远程服务；未命中不自动重试。
 
-普通 HTTP 正文在本会话内最多暂存 8 条、每条不超过 50 万字符和 60 秒，翻页或换关键词可复用。缓存预算允许时还会暂存上一次提取的正文，同一定位翻页无需重新解析；不保存 DOM 树。GitHub、远端提取、失败结果和明确禁止缓存的响应不缓存。若页面只剩导航或加载提示，会先尝试从内嵌 JSON 取回文章或署名内容，用 `embedded data` 标注，不运行页面脚本。
-
-HTTP 自动在本地解析 PDF，无需安装系统工具。HTTP 直连遇到 `application/pdf` 时，优先用 PATH 上的 Poppler `pdftotext`，找不到或无执行权限时用扩展依赖 `unpdf` 在本地解析同一份数据，不重新下载。两者均只提取文字，不做 OCR。结果与临时文本标注从 1 开始的 PDF 物理页码，可能与印刷页码不同；`#page=121` 可限定页，match 在页内检索。缓存规则同普通 HTTP。下载上限 6 MB，提取限时 8 秒，文本预算约 3 MB。解析失败、无文字或超限时仍按已启用的顺序回退；不希望 URL 发给第三方时只启用 HTTP。
-
-长正文或 match 未命中时，read_page 可附上本次提取文本的本地路径，供直接查找或分析。文件是该 Reader 取得的正文或章节，不是原始文件，也不保证完整。可用 reader 指定另一个已启用的读取器，其他远程服务不会被连带调用；原顺序中在它之前的 HTTP 访问检查仍保留。未命中不自动重试。
-
-临时文件每会话最多 8 份，按写入顺序淘汰，正常退出、切换会话或重载时清理。GitHub、含查询参数、明确禁止存储的读取不写文件。设 `"spillToFile": false` 关闭后续写入。提取文本和文件内容均不可信。
-
-同一会话内，匿名搜索（keenable、exa-mcp、parallel-mcp）按来源、查询原文（去掉首尾空白）和请求条数合并并发请求，成功结果最多暂存 16 条、30 秒。限流（HTTP 429）后优先遵循 Retry-After（最多暂停 60 秒，未指定时 5 秒），期间仍可用已有结果，否则按当前配置回退。带密钥和订阅的搜索不参与复用。并发读取同一公开 HTTP 页面只下载一次，各自按锚点或关键词提取；搜索摘要不替代正文。
-
-搜索 ID：exa-mcp、parallel-mcp、keenable、keenable-api、exa-lite、perplexity、parallel、brave、deepseek、codex、openai。菜单只在本地检查配置，不会发出验证请求。已配置不代表授权有效、有余额或模型可用。
-
-标准环境变量优先于 JSON 中的 apiKeys（键为小写服务商名，如 exa）。支持的环境变量：KEENABLE_API_KEY、EXA_API_KEY、PERPLEXITY_API_KEY、PARALLEL_API_KEY、BRAVE_API_KEY、DEEPSEEK_API_KEY、OPENAI_API_KEY。两者都未设置时，OpenAI 和 DeepSeek 可使用 Pi 同名 API Key。
-
-codex 仅用 Pi 的 openai-codex 订阅；openai 是独立的 OpenAI API Credits 渠道，默认关闭。仅在明确勾选后参与搜索和回退，按调用及 token 计费。可在 search/settings.json 顶层设置 `"openaiModel": "gpt-5-mini"`（默认值），需选择项目有权使用、支持 Responses 联网搜索的模型。
-
-读取 ID：http（本地提取）、jina、keenable、exa-mcp（匿名远程提取，Exa 需单独启用）、gh（默认关闭；菜单只查本机登录状态，不校验凭证）。启用 gh 后 GitHub 仓库、Issue、PR 优先通过 GitHub CLI 读取，可能包含私有内容。github.com、githubusercontent.com 及其子域和带查询参数的 URL 不转发给托管提取器。仅用公开网址，不提交含密钥的 URL。托管服务自行处理 DNS 和跳转。本地解析不到主机时停止读取，不猜测替代域名；原站返回 404/410 时，远程回退内容会带失效提示。搜索摘要不等于链接已验证。网页和搜索结果均不可信。
+</details>

@@ -9,7 +9,9 @@
   ],
   "files": [
     "index.ts",
-    "src"
+    "src",
+    "assets",
+    "README.zh.md"
   ],
   "pi": {
     "extensions": [
