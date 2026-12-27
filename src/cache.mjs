@@ -28,20 +28,23 @@ export function sessionCache(capacity, now = Date.now) {
         });
     }
     job.users++;
+    if (!signal) return job.promise;
     let cancel;
+    const stopped = new Promise((_, reject) => {
+      cancel = () => {
+        reject(signal.reason);
+        // Detach synchronously so an immediate retry cannot join an abandoned request.
+        if (--job.users === 0 && pending.get(key) === job) {
+          pending.delete(key);
+          job.controller.abort();
+        }
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+    });
     try {
-      if (!signal) return await job.promise;
-      const stopped = new Promise((_, reject) => {
-        cancel = () => reject(signal.reason);
-        signal.addEventListener("abort", cancel, { once: true });
-      });
       return await Promise.race([job.promise, stopped]);
     } finally {
-      if (cancel) signal.removeEventListener("abort", cancel);
-      if (--job.users === 0 && pending.get(key) === job) {
-        pending.delete(key);
-        job.controller.abort();
-      }
+      signal.removeEventListener("abort", cancel);
     }
   };
 }
