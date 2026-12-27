@@ -7,7 +7,7 @@ import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
 import { numericEdge, pageWindow } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
-import { mcpContent, request } from "./search.mjs";
+import { failureReason, mcpContent, request, SourceError } from "./search.mjs";
 
 export const MAX_MATCH = 16;
 
@@ -158,14 +158,13 @@ async function direct(url, signal, depth = 0, policy = {}) {
   const pdf = /^application\/pdf(?:\s*;|$)/i.test(type);
   if (status !== 200 || (!pdf && !/^text\/|^application\/(?:json|xhtml\+xml)/i.test(type))) {
     response.destroy();
-    throw Error();
+    throw new SourceError(status === 200 ? "unsupported content type" : "HTTP " + status);
   }
   const chunks = [];
   let size = 0;
   for await (const chunk of response) {
     if ((size += chunk.length) > (pdf ? 6000000 : 3000000)) {
-      if (pdf) throw new PdfFailure("PDF exceeds 6 MB");
-      throw Error();
+      throw new SourceError(pdf ? "PDF exceeds 6 MB" : "page exceeds 3 MB");
     }
     chunks.push(chunk);
   }
@@ -285,7 +284,7 @@ export async function extract(text, fragment = "", focus = {}) {
 
 async function github(url, signal) {
   const [, owner, repo, kind, num] = url.pathname.split("/");
-  if (![owner, repo].every((p) => /^[\w-][\w.-]*$/.test(p))) throw Error();
+  if (![owner, repo].every((p) => /^[\w-][\w.-]*$/.test(p))) throw new SourceError("invalid GitHub repository");
   const slug = owner + "/" + repo;
   let args;
   if (!kind) args = ["repo", "view", slug];
@@ -302,7 +301,7 @@ async function github(url, signal) {
       "--jq",
       '[.title, ("@" + .author.login + " · " + .state), .body, (.comments[] | "@" + .author.login + ": " + .body)] | join("\\n")',
     ];
-  else throw Error();
+  else throw new SourceError("unsupported GitHub path");
   return (
     await promisify(execFile)("gh", args, {
       signal,
@@ -428,8 +427,8 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
   const multi = Array.isArray(match);
   const terms = multi ? match : match?.trim() ? [match] : [];
   const literals = [...new Set(terms.map((term) => fold(term.trim())))];
-  const failed = [];
-  let partial, missing, pdfFailure;
+  const failed = new Map();
+  let partial, missing;
   try {
     const url = new URL(value);
     const local = new URL(url);
@@ -485,13 +484,16 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
             )
           ).results[0].content;
         extracted = pdf ?? text.trim();
-        if (!extracted || /^just a moment\b/i.test(extracted)) throw Error();
+        if (!extracted || /^just a moment\b/i.test(extracted)) throw new SourceError("no readable content");
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
         if (e instanceof Missing) missing = e.message + " from site.";
         parent?.throwIfAborted();
-        failed.push(id);
-        if (e instanceof PdfFailure) pdfFailure = e.message;
+        const reason = e instanceof PdfFailure ? e.message
+          : id === "gh" && e.code === "ENOENT" ? "gh not installed"
+          : id === "gh" && Number.isInteger(e.code) ? "exit " + e.code
+          : failureReason(e, timer);
+        failed.set(id, reason);
         continue;
       }
       const seen = new Set();
@@ -509,7 +511,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
       if (text.length > next) notes.push("… offset=" + next);
       const hosted = id !== "http" && id !== "gh";
       if (hosted || !text) {
-        const others = order.filter((other) => other !== id && !failed.includes(other));
+        const others = order.filter((other) => other !== id && !failed.has(other));
         notes.push(
           "Extraction may be incomplete." + (others.length ? " Other readers: " + others.join(", ") : ""),
         );
@@ -549,6 +551,6 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
     throw Error("Invalid or non-public URL");
   }
   if (missing) throw Error(missing + " Verify another URL before citing.");
-  if (!failed.length) throw Error("No applicable reader in /setup-search");
-  throw Error("Read failed: " + failed.join(", ") + (pdfFailure ? " (" + pdfFailure + ")" : ""));
+  if (!failed.size) throw Error("No applicable reader in /setup-search");
+  throw Error("Read failed: " + [...failed].map(([id, reason]) => `${id} (${reason})`).join(", "));
 }

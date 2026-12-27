@@ -1,6 +1,20 @@
 import { sessionCache } from "./cache.mjs";
 import { numericEdge } from "./boundary.mjs";
 
+// Only return our own messages and known codes. Provider errors can contain credentials.
+export class SourceError extends Error {}
+
+export function failureReason(error, timer) {
+  if (timer.aborted || error?.name === "TimeoutError") return "timeout";
+  if (error instanceof SourceError) return error.message;
+  if (error instanceof SyntaxError) return "invalid JSON";
+  const code = error?.cause?.code ?? error?.code;
+  if (["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT"].includes(code)) return code;
+  if (code === "ERR_ENCODING_NOT_SUPPORTED" || code === "ERR_ENCODING_INVALID_ENCODED_DATA")
+    return "invalid or unsupported text encoding";
+  return "no usable response";
+}
+
 export const anonymousSources = Object.freeze(["exa-mcp", "parallel-mcp", "keenable"]);
 
 export const searches = {
@@ -31,9 +45,9 @@ export async function request(url, signal, body, headers = {}, raw = false, poli
   if (!r.ok) {
     await r.body?.cancel();
     if (r.status === 404 && url === "https://api.openai.com/v1/responses") {
-      throw Error("HTTP 404: check openaiModel and project access");
+      throw new SourceError("HTTP 404: check openaiModel and project access");
     }
-    const error = Error("HTTP " + r.status);
+    const error = new SourceError("HTTP " + r.status);
     if (r.status === 429) {
       const retry = r.headers?.get("retry-after")?.trim();
       const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
@@ -45,7 +59,7 @@ export async function request(url, signal, body, headers = {}, raw = false, poli
     size = 0;
   const decoder = new TextDecoder();
   for await (const bytes of r.body) {
-    if ((size += bytes.length) > 4000000) throw Error("Too large");
+    if ((size += bytes.length) > 4000000) throw new SourceError("response exceeds 4 MB");
     text += decoder.decode(bytes, { stream: true });
   }
   text += decoder.decode();
@@ -69,7 +83,7 @@ export async function mcpContent(endpoint, name, args, signal, policy) {
     policy,
   );
   const result = (data.trim().startsWith("{") ? JSON.parse(data) : events(data).find((e) => e.id === 1))?.result;
-  if (!result || result.isError) throw Error("MCP failure");
+  if (!result || result.isError) throw new SourceError("MCP tool returned no valid result");
   return result.content;
 }
 
@@ -110,10 +124,10 @@ export function credential(id, config, stored, env = process.env) {
 // Only use Pi's Codex subscription. Never substitute an OpenAI API key.
 async function codex(query, ctx, signal) {
   const token = await ctx.modelRegistry.getApiKeyForProvider("openai-codex");
-  if (!token?.includes(".")) throw Error("Missing subscription");
+  if (!token?.includes(".")) throw new SourceError("Missing subscription");
   const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString());
   const account = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
-  if (!account) throw Error("Missing subscription");
+  if (!account) throw new SourceError("Missing subscription");
   const stream = await request(
     "https://chatgpt.com/backend-api/codex/responses",
     signal,
@@ -132,7 +146,7 @@ async function codex(query, ctx, signal) {
   );
   const frames = events(stream);
   const completed = frames.find((e) => e.type === "response.completed");
-  if (!completed) throw Error("Incomplete Codex stream");
+  if (!completed) throw new SourceError("Incomplete Codex stream");
   // Codex may send the cited message only in output_item.done, leaving final output empty.
   const final = completed.response?.output ?? [];
   const output = final.some((item) => item.type === "message")
@@ -155,7 +169,7 @@ export async function lookup(id, query, n, config, ctx, signal) {
   const key = async () => {
     const { key, resolveViaPi } = credential(id, config, ctx?.stored);
     const value = resolveViaPi ? await ctx?.modelRegistry?.getApiKeyForProvider(resolveViaPi) : key;
-    if (!value) throw Error("Missing key");
+    if (!value) throw new SourceError("Missing key");
     return value;
   };
   const bearer = async () => ({ authorization: "Bearer " + (await key()) });
@@ -193,7 +207,7 @@ export async function lookup(id, query, n, config, ctx, signal) {
       const calls = response.output.filter(
         (item) => item.type === "web_search_call" && item.status === "completed",
       );
-      if (!calls.length) throw Error("Missing web search");
+      if (!calls.length) throw new SourceError("No web search in response");
       const cited = citations(response.output);
       return cited.length ? cited : calls.flatMap((call) => call.action?.sources ?? []);
     }
@@ -346,7 +360,7 @@ export function searchCache(now = Date.now) {
   return (id, query, n, signal, load) => {
     if (!anonymousSources.includes(id)) return load(signal);
     return cached(JSON.stringify([id, query, n]), signal, async (s) => {
-      if (paused.get(id) > now()) throw Error("HTTP 429");
+      if (paused.get(id) > now()) throw new SourceError("HTTP 429");
       try {
         const value = await load(s);
         const reuse = value.length && value.every((r) => r.url.length <= 2048);
@@ -438,15 +452,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
               failures.push(id + ": empty");
             } catch (e) {
               signal?.throwIfAborted();
-              const reason =
-                /^(HTTP \d{3}|HTTP 404: check openaiModel and project access|Missing key|Missing subscription)$/.test(
-                  e.message,
-                )
-                  ? e.message
-                  : timeout.aborted
-                    ? "timeout"
-                    : "failed";
-              failures.push(id + ": " + reason);
+              failures.push(id + ": " + failureReason(e, timeout));
             }
             return [];
           }),
