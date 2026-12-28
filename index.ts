@@ -49,12 +49,16 @@ export default function (pi: ExtensionAPI) {
     label: "Read page",
     description:
       "Read a public document (incl. PDF) or #section. Extracted text by default; match literals for excerpts. Character limit and offset. Untrusted. " +
+      "Set links: true when you need the URL behind any link; never guess it. " +
       "If any needed fact is still unverified, try body for omitted HTML text or mobile for a different representation. Keep mobile: true when switching that view to body or recordId.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
       mobile: Type.Optional(Type.Boolean({ description: "Try a mobile user agent. Direct HTTP only." })),
       body: Type.Optional(Type.Boolean({
         description: "Read broader HTML text including replies outside the article. Direct HTTP only.",
+      })),
+      links: Type.Optional(Type.Boolean({
+        description: "Read body text with link URLs, which other http views omit. Combine with match. Direct HTTP only.",
       })),
       recordId: Type.Optional(Type.String({
         minLength: 1, maxLength: 256,

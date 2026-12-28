@@ -77,7 +77,7 @@ export function pageCache(fetchPage = direct, now = Date.now) {
       const body = text?.html ?? text?.pdf ?? text;
       const reusable = policy.ttl && body?.length <= 500000 && /\S/.test(body);
       // Only this cached response owns its last selection. Do not retain a DOM.
-      const value = reusable && text.html ? { html: body, last: null } : text;
+      const value = reusable && text.html ? { ...text, last: null } : text;
       return { value: { page: value, policy }, ttl: reusable ? policy.ttl : 0 };
     });
     if (output) Object.assign(output, { ttl: result.policy.ttl, secrets: result.policy.secrets });
@@ -152,7 +152,7 @@ async function direct(url, signal, depth = 0, policy = {}) {
   }
   if (status >= 300 && status < 400 && response.headers.location) {
     response.destroy();
-    if (depth >= 4) throw new Blocked();
+    if (depth >= 4) throw new SourceError("too many redirects");
     return direct(new URL(response.headers.location, url), signal, depth + 1, policy);
   }
   if (policy.checkOnly) {
@@ -191,7 +191,7 @@ async function direct(url, signal, depth = 0, policy = {}) {
   // Unsupported labels or malformed bytes must fall through to the next reader, not enter the cache.
   const encoding = await pageEncoding(bytes, type, html);
   const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-  return html ? { html: text } : text;
+  return html ? { html: text, url: url.href } : text;
 }
 
 // On a script-only shell, try public article metadata or repeated attributed
@@ -264,11 +264,11 @@ async function selection(page, fragment, focus) {
   if (typeof page === "string") return page;
   const last = page.last;
   if (last && last.fragment === fragment && last.focus.match === focus.match &&
-      last.focus.body === focus.body && last.focus.recordId === focus.recordId) {
+      last.focus.body === focus.body && last.focus.links === focus.links && last.focus.recordId === focus.recordId) {
     Object.assign(focus, last.focus);
     return last.text;
   }
-  const text = await extract(page.html, fragment, focus);
+  const text = await extract(page.html, fragment, focus, page.url);
   if (
     !focus.recordId && "last" in page &&
     text.trim() &&
@@ -279,7 +279,28 @@ async function selection(page, fragment, focus) {
   return text;
 }
 
-export async function extract(text, fragment = "", focus = {}) {
+// html, head and body tags are optional in HTML, but linkedom's head and body
+// accessors insert empty elements unless both lead the root. Put them there.
+function parsePage(parseHTML, html) {
+  let { document } = parseHTML(html);
+  if (document.documentElement?.localName !== "html") ({ document } = parseHTML("<html>" + html + "</html>"));
+  const root = document.documentElement;
+  const head = document.querySelector("head") ?? document.createElement("head");
+  let body = document.querySelector("body");
+  // Detach first: linkedom loses children when prepending a node already in place.
+  head.remove();
+  body?.remove();
+  if (!body) {
+    body = document.createElement("body");
+    body.append(...root.childNodes);
+    const title = body.querySelector(":scope > title");
+    if (title) head.append(title);
+  }
+  root.prepend(head, body);
+  return document;
+}
+
+export async function extract(text, fragment = "", focus = {}, source) {
   let id;
   try {
     if (fragment) id = decodeURIComponent(fragment.slice(1));
@@ -295,7 +316,7 @@ export async function extract(text, fragment = "", focus = {}) {
     if (result) return result;
   }
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
-  const { document } = parseHTML(broad && !/<(?:html|body)\b/i.test(text) ? "<html><body>" + text + "</body></html>" : text);
+  const document = parsePage(parseHTML, text);
   const skip = broad ? "style,template,noscript,[hidden]" : "style,template,nav,footer,noscript,[hidden]";
   for (const node of document.querySelectorAll(skip)) node.remove();
   const scripts = document.querySelectorAll("script");
@@ -305,9 +326,16 @@ export async function extract(text, fragment = "", focus = {}) {
   // Optional closing tags can leave adjacent rows nested in the parser.
   for (const row of document.querySelectorAll("tr, summary")) row.before("\n");
   for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
+  if (focus.links) {
+    // Relative links resolve against the final URL or base, not the requested one.
+    const base = document.querySelector("base[href]")?.getAttribute("href") ?? "";
+    for (const a of document.querySelectorAll("a[href]")) {
+      const link = URL.parse(a.getAttribute("href"), URL.parse(base, source) ?? source);
+      if (/^https?:$/.test(link?.protocol) && !credentials(link).size) a.append(" <" + link.href + ">");
+    }
+  }
   if (broad) {
-    document.querySelector("head")?.remove();
-    const body = (document.querySelector("body") ?? document.documentElement)?.innerText ?? "";
+    const body = document.querySelector("body")?.innerText ?? "";
     if (!focus.recordId) return body;
     const result = record(scripts, body, focus.recordId);
     if (!result) throw new SourceError("no unique attributed record corroborated by page text; try body for broader text");
@@ -459,13 +487,14 @@ function matchingText(text, terms, limit, seen, paged) {
   return [excerpts(text, primary), excerpts(text, rest)];
 }
 
-/** @param {{url: string, match?: string | string[], offset?: number, reader?: string, limit?: number, mobile?: boolean, body?: boolean, recordId?: string}} params */
-export async function readPage({ url: value, match, offset = 0, reader, limit, mobile, body, recordId }, config, parent, cache, files, output) {
+/** @param {{url: string, match?: string | string[], offset?: number, reader?: string, limit?: number, mobile?: boolean, body?: boolean, links?: boolean, recordId?: string}} params */
+export async function readPage({ url: value, match, offset = 0, reader, limit, mobile, body, links, recordId }, config, parent, cache, files, output) {
   if (recordId !== undefined && (typeof recordId !== "string" || !recordId.trim() || recordId.length > 256))
     throw Error("recordId must be a non-empty string of at most 256 characters");
-  if (recordId && body) throw Error("Choose body or recordId, not both.");
+  if (recordId && (body || links)) throw Error("Choose recordId or body/links, not both.");
+  body ||= links;
   if (mobile || body || recordId) {
-    if (reader && reader !== "http") throw Error("mobile, body and recordId require direct HTTP.");
+    if (reader && reader !== "http") throw Error("mobile, body, links and recordId require direct HTTP.");
     reader = "http";
   }
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
@@ -507,22 +536,17 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
       let text, extracted, pdf, plain, screenAlternate;
       // A unique HTML definition may narrow a single query, never a batch.
-      const focus = { match: multi ? undefined : match, section: false, body, recordId };
+      const focus = { match: multi ? undefined : match, section: false, body, links, recordId };
       try {
         if (id !== "http") await check(url);
         if (id === "http") {
           const page = cache && !git ? await cache(url, signal, policy) : await direct(url, signal, 0, policy);
           if (reader && id !== reader) continue;
-          if ((body || recordId) && typeof page.html !== "string") throw new SourceError("HTML required for body or recordId");
+          if ((body || recordId) && typeof page.html !== "string") throw new SourceError("HTML required for body, links or recordId");
           if (page.pdf) pdf = redact(page.pdf, policy.secrets);
           else {
             plain = typeof page === "string";
             text = await selection(page, local.hash, focus);
-            if (!plain && !body && !recordId && !text.trim() &&
-                (await extract(page.html, "", { body: true })).trim()) {
-              throw new SourceError("no readable content in article view; retry with " +
-                (mobile ? "mobile: true, body: true" : "body: true") + " for broader HTML text");
-            }
             if (!plain && !mobile && !recordId && offset === 0 && text.trim()) {
               screenAlternate = page.screenAlternate ?? await hasScreenAlternate(page.html);
               // Cache the flag as response metadata; never use the alternate URL.
@@ -612,7 +636,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
         : id === "http" ? local.href : url.href;
       return "[" +
         id + (mobile ? " · mobile" : "") +
-        (pdf ? " · PDF text only" : recordId ? " · embedded record" : body ? " · body"
+        (pdf ? " · PDF text only" : recordId ? " · embedded record" : links ? " · links" : body ? " · body"
           : focus.embedded ? " · embedded data" : "") +
         "] " +
         source +
