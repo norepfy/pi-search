@@ -54,9 +54,6 @@ function sensitive(url) {
   return Boolean(url.search || /(^|\.)(github\.com|githubusercontent\.com)\.?$/i.test(url.hostname));
 }
 
-// An article, heading or citation can start with the same words as a loading screen.
-const placeholder = /^just a moment[. …]*$/i;
-
 // Only direct public HTTP reads; never share across sessions or cache failures.
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = sessionCache(8, now);
@@ -72,11 +69,7 @@ export function pageCache(fetchPage = direct, now = Date.now) {
         return { value: { error, ttl: policy.ttl }, ttl: 0 };
       }
       const body = text?.html ?? text?.pdf ?? text;
-      const reusable =
-        body?.trim() &&
-        policy.ttl &&
-        body.length <= 500000 &&
-        !placeholder.test(body.trim()) && !/<title>\s*just a moment[. …]*<\/title>/i.test(body);
+      const reusable = policy.ttl && body?.length <= 500000 && /\S/.test(body);
       // Only this cached response owns its last selection. Do not retain a DOM.
       const value = reusable && text.html ? { html: body, last: null } : text;
       return { value: { page: value, ttl: policy.ttl }, ttl: reusable ? policy.ttl : 0 };
@@ -268,8 +261,7 @@ export async function extract(text, fragment = "", focus = {}) {
   if (scripts.length && document.body.textContent.trim().length < 200) {
     const copy = document.body.cloneNode(true);
     for (const link of copy.querySelectorAll("a,button")) link.remove();
-    const remaining = copy.textContent.trim();
-    focus.shell = !remaining || /^(?:loading[. …]*|please enable javascript.*)$/i.test(remaining);
+    focus.shell = !copy.textContent.trim();
     if (focus.shell) {
       const embedded = embeddedArticle(scripts);
       if (embedded) {
@@ -489,7 +481,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
             )
           ).results[0].content;
         extracted = pdf ?? text.trim();
-        if (!extracted || placeholder.test(extracted)) throw new SourceError("no readable content");
+        if (!extracted) throw new SourceError("no readable content");
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
         if (e instanceof Missing) missing = e.message + " from site.";

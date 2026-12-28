@@ -54,7 +54,7 @@ export default function (pi: ExtensionAPI) {
       match: Type.Optional(Type.Union([Type.String(), Type.Array(query, { minItems: 1, maxItems: MAX_MATCH })])),
       limit: Type.Optional(Type.Integer({ minimum: 1 })),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
-      reader: Type.Optional(Type.String({ description: "Try one enabled reader by ID." })),
+      reader: Type.Optional(Type.String({ description: `Try one reader if enabled: ${Object.keys(catalogs.read).join(", ")}.` })),
     }),
     async execute(_, params, signal, _update, ctx) {
       // Use Pi's output envelope, tightened to one byte per remaining token when space is low.
