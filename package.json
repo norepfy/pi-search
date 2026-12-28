@@ -7,7 +7,7 @@
     "url": "git+https://github.com/norepfy/pi-search.git"
   },
   "type": "module",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "keywords": [
     "pi-package"
   ],
