@@ -17,10 +17,10 @@ function closest(node, tags) {
   return node;
 }
 
-function content(root, stop = root.next) {
+function content(root, stop = root.next, omitControls = false) {
   let text = "";
   for (let node = root; node && node !== stop;) {
-    if (!hidden(node)) {
+    if (!hidden(node) && !(omitControls && (node.name === "a" || node.name === "button"))) {
       if (node.type === "text") text += node.data;
       else if (node.name === "tr" || node.name === "summary") text += "\n";
       else if (node.name === "th" || node.name === "td") text += " ";
@@ -65,7 +65,7 @@ function section(target) {
 // running global CSS queries when only one semantic range is needed.
 export function semantic(html, id, focus) {
   const document = parseDocument(html);
-  const symbol = focus.match?.trim().toLowerCase().replace(/\(\)$/, "");
+  const literal = focus.match?.trim().toLowerCase();
   let main,
     named,
     definition,
@@ -89,14 +89,11 @@ export function semantic(html, id, focus) {
       if (id && node.name === "a" && attrs.name === id) named ??= node;
       if (node.name === "main" || attrs.role === "main") {
         main ??= node;
-        if (!id && !symbol) break;
+        if (!id && !literal) break;
       }
-      if (symbol && node.name === "dt" && attrs.id) {
-        const name = attrs.id.toLowerCase();
-        if (name === symbol || name.endsWith("." + symbol)) {
-          count++;
-          definition = node;
-        }
+      if (literal && node.name === "dt" && attrs.id && content(node).toLowerCase().includes(literal)) {
+        count++;
+        definition = node;
       }
     }
     node = node.children?.[0] ?? next(node);
@@ -108,6 +105,7 @@ export function semantic(html, id, focus) {
   }
   if (main) {
     const text = content(main).trim();
-    if (text && (text.length >= 200 || !/<script\b/i.test(html))) return text;
+    // Only the full extractor checks for published data on a controls-only page.
+    if (text && (!/<script\b/i.test(html) || content(main, main.next, true).trim())) return text;
   }
 }

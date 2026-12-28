@@ -265,51 +265,29 @@ export async function lookup(id, query, n, config, ctx, signal) {
 }
 
 const clean = (s, n) => clip(String(s ?? "").replace(/\s+/g, " ").trim(), n);
-// A search hit often starts in the previous API's changelog. Prefer the
-// matching section and keep the source order of selected evidence.
+// Keep short excerpts intact. Under pressure, rank passages by query overlap
+// in both the line and its heading; a heading never filters out other sections.
 function excerpt(raw, query, limit) {
-  let text = raw.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1");
-  text = text.replace(/^\s*\|[-: |]+\|\s*$/gm, "");
-  const q = query.replace(/\bsite:\S+/gi, "").toLowerCase();
-  const terms = [...new Set(q.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [])].filter(
-    (t) => t.length >= 3,
-  );
-  const symbols = terms.filter((t) => /[._-]/.test(t));
-  const sections = text.split(/(?=^#{1,6}\s)/m);
-  // A document title may match the runtime name before the actual API.
-  // Prefer an exact call signature; do not confuse a name with its prefix.
-  let focused;
-  let best = 0;
-  for (const section of sections) {
-    if (!section.startsWith("#")) continue;
-    const title = section.split("\n", 1)[0].toLowerCase();
-    const names = title.match(/[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*/gu) ?? [];
-    // An inline code name can also identify a class under the runtime heading.
-    const code = title.match(/`[\p{L}\p{N}_]+`/gu) ?? [];
-    const score =
-      (code.some((t) => terms.includes(t.slice(1, -1))) ? 2 : 0) +
-      symbols.reduce((n, t) => n + (names.includes(t) ? (title.includes(t + "(") ? 2 : 1) : 0), 0);
-    if (score > best) {
-      best = score;
-      focused = section;
-    }
-  }
-  if (focused) text = focused;
-  text = text.replace(/^#{1,6}[ \t]+/gm, "").replace(/^\||\|$/gm, "");
-  const plain = clean(text, 4096);
+  const text = raw.replace(/\[([^\]\n]{1,140})\]\(https?:\/\/[^\s)]+\)/g, "$1")
+    .replace(/^[ \t]*\|[-: |]+\|[ \t]*$/gm, "")
+    .replace(/^`{3,}[\w-]*[ \t]*$/gm, "");
+  const words = (s) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*/gu) ?? [];
+  const terms = [...new Set(words(query.replace(/\bsite:\S+/gi, "")))].filter(t => t.length >= 3);
+  let headingScore = 0;
+  const ranked = text.split(/\n+|(?<=[.!?。！？])\s+/u).flatMap((raw) => {
+    const heading = /^#{1,6}[ \t]+/.test(raw);
+    const line = raw.replace(/^#{1,6}[ \t]+/, "").trim().replace(/^\||\|$/g, "").trim();
+    if (!line) return [];
+    const lower = line.toLowerCase();
+    const tokens = new Set(words(line));
+    const hits = terms.reduce((n, t) => n + (tokens.has(t) ? 1 : lower.includes(t) ? 0.25 : 0), 0);
+    if (heading) headingScore = hits;
+    return [{ line, score: hits + headingScore }];
+  }).map((row, i) => ({ ...row, i }));
+  const plain = clean(ranked.map(({ line }) => line).join(" "), 4096);
   if (plain.length <= limit) return plain;
-  const lines = text
-    .replace(/^`{3,}[\w-]*[ \t]*$/gm, "")
-    .split(/\n+|(?<=[.!?。！？])\s+/u)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const ranked = lines
-    .map((line, i) => {
-      const lower = line.toLowerCase();
-      const score = terms.reduce((n, t) => n + (lower.includes(t) ? (symbols.includes(t) ? 6 : 1) : 0), 0);
-      return { i, line, score };
-    })
-    .sort((a, b) => b.score - a.score);
+  const lines = ranked.map(({ line }) => line);
+  ranked.sort((a, b) => b.score - a.score || a.line.length - b.line.length);
   if (!ranked[0]?.score || lines.length === 1) return clip(plain, Math.min(limit, 330));
   const chosen = new Set();
   let left = limit;

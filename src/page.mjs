@@ -7,7 +7,7 @@ import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
 import { numericEdge, pageWindow } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
-import { failureReason, mcpContent, request, SourceError } from "./search.mjs";
+import { clip, failureReason, mcpContent, request, SourceError } from "./search.mjs";
 
 export const MAX_MATCH = 16;
 
@@ -213,6 +213,14 @@ function embeddedArticle(scripts) {
   }
 }
 
+function hasBodyText(document) {
+  const walker = document.createTreeWalker(document.body, 4); // SHOW_TEXT
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.data.trim() && !node.parentElement.closest("a,button")) return true;
+  }
+  return false;
+}
+
 async function selection(page, fragment, focus) {
   if (typeof page === "string") return page;
   const last = page.last;
@@ -223,7 +231,6 @@ async function selection(page, fragment, focus) {
   const text = await extract(page.html, fragment, focus);
   if (
     "last" in page &&
-    !focus.shell &&
     text.trim() &&
     page.html.length + text.length + fragment.length + (focus.match?.length ?? 0) <= 500000
   ) {
@@ -257,19 +264,15 @@ export async function extract(text, fragment = "", focus = {}) {
   for (const row of document.querySelectorAll("tr, summary")) row.before("\n");
   for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
   const main = document.querySelector("main, [role=main]");
-  // A rendered navigation bar alone isn't evidence of a successful page read.
-  if (scripts.length && document.body.textContent.trim().length < 200) {
-    const copy = document.body.cloneNode(true);
-    for (const link of copy.querySelectorAll("a,button")) link.remove();
-    focus.shell = !copy.textContent.trim();
-    if (focus.shell) {
-      const embedded = embeddedArticle(scripts);
-      if (embedded) {
-        focus.shell = false;
-        focus.embedded = true;
-        return embedded;
-      }
+  // Navigation controls can coexist with an embedded article. Their text
+  // is still a usable local result when there is no article to extract.
+  if (scripts.length && !hasBodyText(document)) {
+    const embedded = embeddedArticle(scripts);
+    if (embedded) {
+      focus.embedded = true;
+      return embedded;
     }
+    return document.body.innerText;
   }
   if (main?.textContent.trim()) return main.textContent;
   const fallback = document.body.innerText;
@@ -347,11 +350,10 @@ function matchingText(text, terms, limit, seen, paged) {
   const context = terms.length === 1 ? 560 : Math.max(minimum, Math.min(560, Math.floor(room / terms.length) - 20));
   const before = Math.floor(context * 2 / 7);
   for (const literal of terms) {
-    const needle = /[\w$]\(\)$/.test(literal) && !lower.includes(literal) ? literal.slice(0, -1) : literal;
     let best, end = 0;
-    for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, end)) {
+    for (let at = lower.indexOf(literal); at >= 0; at = lower.indexOf(literal, end)) {
       const start = Math.max(end, at - before);
-      const stop = at + needle.length + context - before;
+      const stop = at + literal.length + context - before;
       // A long companion term can exhaust the context budget. Still group
       // frequent repeats rather than allocating one window per character.
       end = best || seen.has(literal) ? Math.max(stop, at + 80) : stop;
@@ -372,6 +374,7 @@ function matchingText(text, terms, limit, seen, paged) {
       first.push(best);
       seen.add(literal);
     }
+    if (terms.length === 1 && end > 0) seen.add(literal);
   }
   // Use otherwise free space for text below headings, sharing it across headings.
   if (headings.length) {
@@ -423,7 +426,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
   const terms = multi ? match : match?.trim() ? [match] : [];
   const literals = [...new Set(terms.map((term) => fold(term.trim())))];
   const failed = new Map();
-  let partial, missing;
+  let missing;
   try {
     const url = new URL(value);
     const local = new URL(url);
@@ -498,7 +501,9 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
         if (plain && !literals.length) return [part];
         const normalized = part.replace(/[ \t]+/g, " ").replace(/ *\r?\n[ \r\n]*/g,
           multi && !pdf ? (s) => s.indexOf("\n") !== s.lastIndexOf("\n") ? "\n\n" : "\n" : "\n");
-        if (!literals.length || (focus.section && !local.hash && normalized.length <= ceiling)) return [normalized];
+        if (!literals.length) return [normalized];
+        if (focus.section && !local.hash && normalized.length <= ceiling && fold(normalized).includes(literals[0]))
+          return [normalized];
         return matchingText(normalized, literals, ceiling, seen, !!pdf);
       };
       const view = pdf && pdfView(pdf, local.hash, select, offset);
@@ -506,6 +511,11 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
       const { start, next } = pageWindow(text, offset, size, output);
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);
+      if (multi && text) {
+        const absent = terms.filter((term) => !seen.has(fold(term.trim())));
+        if (absent.length) notes.push("No match in extracted text for: " +
+          clip(absent.map(term => JSON.stringify(term)).join(", "), 240));
+      }
       const hosted = id !== "http" && id !== "gh";
       if (hosted || !text) {
         const others = order.filter((other) => other !== id && !failed.has(other));
@@ -518,7 +528,6 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
         config.spillToFile !== false &&
         !restricted &&
         policy.ttl &&
-        !focus.shell &&
         (!text || text.length > next || extracted.length > size ||
           (output && Buffer.byteLength(extracted) > output.maxBytes))
       ) {
@@ -527,8 +536,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
         parent?.throwIfAborted();
         if (path) notes.push((focus.section ? "Extracted section: " : "Extracted text: ") + path);
       }
-      const result =
-        "[" +
+      return "[" +
         id +
         (pdf ? " · PDF text only" : focus.embedded ? " · embedded data" : "") +
         "] " +
@@ -537,10 +545,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
         (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
         (text ? (view?.continued(start) ?? "") + text.slice(start, next) : "No match in extracted text.") +
         (notes.length ? "\n" + notes.join("\n") : "");
-      if (!focus.shell || focus.section) return result;
-      partial = result;
     }
-    if (partial) return partial;
   } catch (e) {
     parent?.throwIfAborted();
     if (e instanceof Denied) throw Error("Access denied by site");

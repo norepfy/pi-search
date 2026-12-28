@@ -10,7 +10,7 @@
 
 Keyless web search, anchor-aware page reading, and local PDF extraction for [Pi](https://pi.dev/)—ordered fallback, zero setup required.
 
-Default search chain: **Exa MCP → Parallel MCP → Keenable** ([ranking basis](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)). Page reading tries direct HTTP first, then Jina Reader and Keenable Fetch on failure or JS navigation shells.
+Default search chain: **Exa MCP → Parallel MCP → Keenable** ([ranking basis](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)). Page reading tries direct HTTP first, then Jina Reader and Keenable Fetch on failure or empty extraction. Link text is a local result regardless of length.
 
 ## Install
 

@@ -10,7 +10,7 @@
 
 为 [Pi](https://pi.dev/) 提供免密钥搜索、按锚点提取正文和本地 PDF 解析——有序回退，开箱即用。
 
-默认搜索链：**Exa MCP → Parallel MCP → Keenable**（[排序依据](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)）。正文默认 HTTP 直连，失败或只提取到脚本导航空壳时依次尝试 Jina Reader 和 Keenable Fetch。
+默认搜索链：**Exa MCP → Parallel MCP → Keenable**（[排序依据](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)）。正文默认 HTTP 直连，失败或提取内容为空时依次尝试 Jina Reader 和 Keenable Fetch。链接文字无论长短都可直接作为本地结果返回。
 
 ## 安装
 
