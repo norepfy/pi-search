@@ -41,9 +41,18 @@ read_page({ url })                              // Extracted text; keeps #sectio
 read_page({ url, limit: 12000 })                // Cap characters for this call only
 read_page({ url, match: ["Revenue", "Cost"] })  // Locate multiple snippets on one page
 read_page({ url, offset: 12000, limit: 8000 })  // Use the offset returned previously
+read_page({ url, body: true })                  // Include text outside the main article
+read_page({ url, mobile: true, body: true })    // Request the mobile representation
+read_page({ url, mobile: true, recordId: "42" }) // Check a specific reply by exact ID
 ```
 
-Without `match` or `limit`, pages are bounded only by Pi's single-output safety limits (currently 50 KiB or 2,000 lines) and remaining context. Overflow returns `… offset=N`—a UTF-16 offset, not a page number; keep `url`, `reader`, and `match` identical and never add offsets manually. Restart Pi fully after upgrading to clear cached modules.
+**If a needed fact is still unverified:** `mobile`, `body` and `recordId` are opt-in and only use enabled direct HTTP. Try `mobile: true` for a different representation even if the first read found some of the facts. Keep `mobile: true` when switching that view to `body` or `recordId`. If the article view is empty but the broader body has text, a read failure can point to that body view. Mobile changes the user agent, not cookies or login state. Body reads broader HTML text (ignoring section anchors), not rendered JavaScript. Instead of body, `recordId` looks for one unambiguous author/text pair on a matching embedded record, both also present in page text. It accepts limited JSON and data assignments without executing code or dumping state. This is evidence from the page, not authentication. A miss does not prove absence. These options are never tried automatically. Cacheable pages reuse the same response across views, not across user agents.
+
+On the first result page of a non-mobile direct HTML read, an explicit screen alternate with a max-width condition can prompt you to try `mobile: true` on the same URL if evidence is missing. The advertised link is never shown or followed, and changing user agents may return the same content.
+
+Direct HTTP decodes gzip responses before extracting text, with size limits on both the wire response and the decoded bytes.
+
+Without `match` or `limit`, pages are bounded only by Pi's single-output safety limits (currently 50 KiB or 2,000 lines) and remaining context. Overflow returns `… offset=N`—a UTF-16 offset, not a page number; keep the same URL, reader, presentation, and match options and never add offsets manually. Restart Pi fully after upgrading to clear cached modules.
 
 ## `/setup-search`
 
@@ -72,7 +81,7 @@ This searches the first two providers in parallel, falling back to the third onl
 - **API keys:** Standard env vars override JSON `apiKeys` (lowercase provider name, e.g. `exa`): `KEENABLE_API_KEY`, `EXA_API_KEY`, `PERPLEXITY_API_KEY`, `PARALLEL_API_KEY`, `BRAVE_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`. `openai` and `deepseek` fall back to Pi's matching API key.
 - **`codex` vs `openai`:** `codex` uses Pi's `openai-codex` subscription; `openai` is a separate billed OpenAI API Credits channel (off by default, `"openaiModel": "gpt-5-mini"`).
 - **Read IDs:** `http` (local), `jina`, `keenable`, `exa-mcp` (anonymous remote; enable separately), `gh` (off by default; reads repos/issues/PRs via GitHub CLI, may include private data).
-- **Forwarding & origin rules:** GitHub URLs (`github.com`, `githubusercontent.com` and subdomains) and URLs with queries stay local by default. To allow an enabled hosted reader to fetch a public link, add e.g. `"publicUrls": ["https://example.org/news?page=2"]` to `search/settings.json`. Only that URL matches, including its full query but excluding the fragment. Never list signed links or secrets. This does not enable any service or send local content. Hosted services handle DNS and redirects themselves; if local DNS fails, reading stops without guessing alternate domains. Origin `404`/`410` adds a stale/missing notice on remote fallbacks. Search snippets do not prove a link works.
+- **Forwarding & origin rules:** GitHub URLs (`github.com`, `githubusercontent.com` and subdomains) and URLs with queries stay local by default. To allow an enabled hosted reader to fetch a public link, add e.g. `"publicUrls": ["https://example.org/news?page=2"]` to `search/settings.json`. Only that URL matches, including its full query but excluding the fragment. Never list signed links or secrets. Recognized credential parameters (e.g. `xsec_token`, `access_token`, `signature`) override this exception: direct HTTPS only, query withheld in the citation, and no forwarding via search. This does not scrub the original message or tool arguments from Pi history. Unknown credential formats may not be recognized. This does not enable any service or send local content. Hosted services handle DNS and redirects themselves; if local DNS fails, reading stops without guessing alternate domains. Origin `404`/`410` adds a stale/missing notice on remote fallbacks. Search snippets do not prove a link works.
 
 </details>
 

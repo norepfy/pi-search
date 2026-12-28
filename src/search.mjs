@@ -1,5 +1,6 @@
 import { sessionCache } from "./cache.mjs";
 import { numericEdge } from "./boundary.mjs";
+import { credentials, hasCredentialUrl } from "./credentials.mjs";
 
 // Only return our own messages and known codes. Provider errors can contain credentials.
 export class SourceError extends Error {}
@@ -311,7 +312,7 @@ function hits(rows, n) {
     .filter((r) => {
       if (!/^https?:\/\/\S+$/i.test(r?.url) || !URL.canParse(r.url)) return false;
       const u = new URL(r.url);
-      return !u.username && !u.password;
+      return !u.username && !u.password && !credentials(u).size;
     })
     .slice(0, n)
     .map((r) => ({
@@ -408,6 +409,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
   ];
   if (!queries.length || queries.length > 4 || !config.search.length)
     throw Error("Provide 1–4 queries and enable search in /setup-search.");
+  if (queries.some(hasCredentialUrl)) throw Error("Do not send credential URLs to search. Use read_page locally.");
   const n = params.limit ?? (queries.length > 1 ? 5 : 3);
   // Reserve enough of the output budget for each query, even if the first is verbose.
   const budget = Math.floor(((config.maxChars ?? 6000) + 1) / queries.length);

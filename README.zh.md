@@ -41,9 +41,18 @@ read_page({ url })                              // 默认读提取正文，保�
 read_page({ url, limit: 12000 })                // 仅限制这次返回的字符数
 read_page({ url, match: ["Revenue", "Cost"] })  // 同页定位多处证据
 read_page({ url, offset: 12000, limit: 8000 })  // 使用上次返回的 offset
+read_page({ url, body: true })                  // 包含正文范围之外的页面文字
+read_page({ url, mobile: true, body: true })    // 请求移动端页面
+read_page({ url, mobile: true, recordId: "42" }) // 按确切 ID 核对指定回复
 ```
 
-不传 `match` 或 `limit` 时，仅受 Pi 单次输出安全上限（当前 50 KiB 或 2,000 行）和剩余上下文约束。超出时返回 `… offset=N`（UTF-16 偏移，不是页码）；续读保持 `url`、`reader` 和 `match` 不变，不要手动累加偏移。升级后完整重启 Pi 以清旧模块缓存。
+**仍有事实未核实时**：`mobile`、`body` 和 `recordId` 按需使用，仅走已启用的 HTTP 直连。即使首读已找到部分事实，也可以用 `mobile: true` 查看不同版本。在移动版上改用 `body` 或 `recordId` 时，保留 `mobile: true`。若正文提取为空但页面主体仍有文字，读取失败时会提示改用 `body`。`mobile` 只换用户代理，不使用登录态或 Cookie。`body` 扩大 HTML 文本范围，忽略章节锚点，不渲染 JavaScript。与其二选一的 `recordId` 从有限的 JSON 或数据赋值中查找 ID 完全相同的记录，仅返回页面文字中也出现过、且无歧义的作者与内容组合，不执行脚本、不输出完整状态。它提供页面证据，不认证身份；未找到不代表不存在。不会自动尝试这些选项。允许缓存时，同一用户代理可复用响应切换提取方式。
+
+HTTP 直连读取非移动版 HTML 时，若页面明确声明了带最大宽度条件的屏幕备用版本，首段结果会提示：若仍缺证据，可对原 URL 尝试 `mobile: true`。不会显示或访问页面声明的备用链接；更换用户代理后仍可能得到相同内容。
+
+HTTP 直连会先解压 gzip 响应再提取文本，传输数据和解压后的字节均受大小限制。
+
+不传 `match` 或 `limit` 时，仅受 Pi 单次输出安全上限（当前 50 KiB 或 2,000 行）和剩余上下文约束。超出时返回 `… offset=N`（UTF-16 偏移，不是页码）；续读保持网址、读取器、页面呈现、提取选项和 `match` 不变，不要手动累加偏移。升级后完整重启 Pi 以清旧模块缓存。
 
 ## `/setup-search`
 
@@ -72,7 +81,7 @@ read_page({ url, offset: 12000, limit: 8000 })  // 使用上次返回的 offset
 - **API 密钥：** 标准环境变量优先于 JSON 的 `apiKeys`（键为小写服务商名，如 `exa`）：`KEENABLE_API_KEY`、`EXA_API_KEY`、`PERPLEXITY_API_KEY`、`PARALLEL_API_KEY`、`BRAVE_API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。未设置时 `openai` 和 `deepseek` 可复用 Pi 同名 API Key。
 - **`codex` 与 `openai`：** `codex` 使用 Pi 的 `openai-codex` 订阅；`openai` 是独立的 OpenAI API Credits 渠道（默认关闭，`"openaiModel": "gpt-5-mini"`）。
 - **读取 ID：** `http`（本地）、`jina`、`keenable`、`exa-mcp`（匿名远程，需单独启用）、`gh`（默认关闭，通过 GitHub CLI 读取仓库/Issue/PR，可能含私有内容）。
-- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的网址默认只在本地读取。要让已启用的托管提取器读取某个公开链接，可在 `search/settings.json` 添加 `"publicUrls": ["https://example.org/news?page=2"]`。按完整网址匹配，包含全部查询参数，不含片段。请勿列入签名链接或密钥。此设置不会启用新服务，也不会转发本地读取的内容。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
+- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的网址默认只在本地读取。要让已启用的托管提取器读取某个公开链接，可在 `search/settings.json` 添加 `"publicUrls": ["https://example.org/news?page=2"]`。按完整网址匹配，包含全部查询参数，不含片段。请勿列入签名链接或密钥。已识别的凭据参数（如 `xsec_token`、`access_token`、`signature`）不适用此例外：只允许 HTTPS 直连，回执来源隐藏查询参数，也禁止经搜索发送。此保护不会清除 Pi 历史中的原消息或工具参数，未知凭据格式可能无法识别。此设置不会启用新服务，也不会转发本地读取的内容。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
 
 </details>
 

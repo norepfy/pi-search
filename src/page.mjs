@@ -3,13 +3,18 @@ import http from "node:http";
 import https from "node:https";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
+import { credentials, redact } from "./credentials.mjs";
+import { record } from "./record.mjs";
 import { numericEdge, pageWindow } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
 import { clip, failureReason, mcpContent, request, SourceError } from "./search.mjs";
 
 export const MAX_MATCH = 16;
+const decompress = promisify(gunzip);
+const mobileAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
 export const readers = {
   http: "HTTP · Direct",
@@ -58,23 +63,24 @@ function sensitive(url) {
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = sessionCache(8, now);
   return async (url, caller, output) => {
-    const checkOnly = output?.checkOnly;
-    const result = await pages(checkOnly ? "check:" + url.href : url.href, caller, async (signal) => {
-      const policy = { ttl: 60000, checkOnly };
+    const { checkOnly, mobile } = output ?? {};
+    const key = (checkOnly ? "check:" : mobile ? "mobile:" : "") + url.href;
+    const result = await pages(key, caller, async (signal) => {
+      const policy = { ttl: sensitive(url) ? 0 : 60000, checkOnly, mobile, secrets: credentials(url) };
       let text;
       try {
         text = await fetchPage(url, signal, 0, policy);
       } catch (error) {
         // Even an unsupported response (e.g. binary) can prohibit storage.
-        return { value: { error, ttl: policy.ttl }, ttl: 0 };
+        return { value: { error, policy }, ttl: 0 };
       }
       const body = text?.html ?? text?.pdf ?? text;
       const reusable = policy.ttl && body?.length <= 500000 && /\S/.test(body);
       // Only this cached response owns its last selection. Do not retain a DOM.
       const value = reusable && text.html ? { html: body, last: null } : text;
-      return { value: { page: value, ttl: policy.ttl }, ttl: reusable ? policy.ttl : 0 };
+      return { value: { page: value, policy }, ttl: reusable ? policy.ttl : 0 };
     });
-    if (output) output.ttl = result.ttl;
+    if (output) Object.assign(output, { ttl: result.policy.ttl, secrets: result.policy.secrets });
     if (result.error) throw result.error;
     return result.page;
   };
@@ -108,6 +114,8 @@ async function pageEncoding(bytes, type, html) {
 // Pin the socket to a validated address, including after every redirect.
 async function direct(url, signal, depth = 0, policy = {}) {
   if (sensitive(url)) policy.ttl = 0;
+  if (depth) for (const secret of credentials(url)) policy.secrets.add(secret);
+  if (policy.secrets.size && url.protocol !== "https:") throw new Blocked();
   const ip = await check(url);
   signal.throwIfAborted();
   const response = await new Promise((resolve, reject) => {
@@ -120,7 +128,7 @@ async function direct(url, signal, depth = 0, policy = {}) {
           family: ip.family,
           lookup: (_, opts, cb) => cb(null, ip.address, ip.family),
           headers: {
-            "user-agent": "pi-search/0.1",
+            "user-agent": policy.mobile ? mobileAgent : "pi-search/0.1",
             accept: "text/html,text/plain,text/markdown,application/pdf",
           },
         },
@@ -156,15 +164,28 @@ async function direct(url, signal, depth = 0, policy = {}) {
     response.destroy();
     throw new SourceError(status === 200 ? "unsupported content type" : "HTTP " + status);
   }
+  const coding = response.headers["content-encoding"]?.trim().toLowerCase();
+  if (coding && coding !== "identity" && coding !== "gzip") {
+    response.destroy();
+    throw new SourceError("unsupported HTTP content encoding");
+  }
+  const maxBytes = pdf ? 6000000 : 3000000;
+  const tooLarge = pdf ? "PDF exceeds 6 MB" : "page exceeds 3 MB";
   const chunks = [];
   let size = 0;
   for await (const chunk of response) {
-    if ((size += chunk.length) > (pdf ? 6000000 : 3000000)) {
-      throw new SourceError(pdf ? "PDF exceeds 6 MB" : "page exceeds 3 MB");
-    }
+    if ((size += chunk.length) > maxBytes) throw new SourceError(tooLarge);
     chunks.push(chunk);
   }
-  const bytes = Buffer.concat(chunks);
+  let bytes = Buffer.concat(chunks);
+  // Some origins send gzip even without negotiation. Bound both the wire
+  // response and the expanded bytes before charset detection or PDF parsing.
+  if (coding === "gzip") {
+    bytes = await decompress(bytes, { maxOutputLength: maxBytes }).catch((error) => {
+      throw new SourceError(error.code === "ERR_BUFFER_TOO_LARGE" ? tooLarge : "invalid HTTP gzip response");
+    });
+    signal.throwIfAborted();
+  }
   if (pdf) return pdfText(bytes, signal);
   const html = /^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type);
   // Unsupported labels or malformed bytes must fall through to the next reader, not enter the cache.
@@ -221,16 +242,35 @@ function hasBodyText(document) {
   return false;
 }
 
+async function hasScreenAlternate(html) {
+  // Only parse likely candidates; only actual head link elements are evidence.
+  if (!/<link\s/i.test(html) || !/\balternate\b/i.test(html) || !/\bmax-(?:device-)?width\s*:/i.test(html)) return false;
+  const { parseDocument } = await import("htmlparser2");
+  const { children } = parseDocument(html);
+  const root = children.find(node => node.name === "html")?.children ?? children;
+  const head = root.find(node => node.name === "head");
+  return head?.children.some(node => {
+    if (node.name !== "link") return false;
+    const { rel = "", media = "", href = "", type = "" } = node.attribs;
+    const relations = rel.toLowerCase().split(/[\t\n\f\r ]+/);
+    return relations.includes("alternate") && !relations.includes("stylesheet") &&
+      (!type || /^(?:text\/html|application\/xhtml\+xml)$/i.test(type.trim())) &&
+      /^(?:only\s+)?screen\s+and\s*\(\s*max-(?:device-)?width\s*:\s*\d+(?:\.\d+)?(?:px|em|rem)\s*\)$/i.test(media.trim()) &&
+      Boolean(href.trim());
+  }) ?? false;
+}
+
 async function selection(page, fragment, focus) {
   if (typeof page === "string") return page;
   const last = page.last;
-  if (last && last.fragment === fragment && last.focus.match === focus.match) {
+  if (last && last.fragment === fragment && last.focus.match === focus.match &&
+      last.focus.body === focus.body && last.focus.recordId === focus.recordId) {
     Object.assign(focus, last.focus);
     return last.text;
   }
   const text = await extract(page.html, fragment, focus);
   if (
-    "last" in page &&
+    !focus.recordId && "last" in page &&
     text.trim() &&
     page.html.length + text.length + fragment.length + (focus.match?.length ?? 0) <= 500000
   ) {
@@ -248,14 +288,16 @@ export async function extract(text, fragment = "", focus = {}) {
   // An entity in an attribute may hide a valid target from literal lookup.
   const possibleId =
     id && (text.includes(id) || /\b(?:id|name)\s*=\s*(?:"[^"]*&|'[^']*&|[^\s"'<>]*&)/i.test(text));
-  if (possibleId || (focus.match && /<dt\b/i.test(text)) || /<main\b|role\s*=\s*["']?main\b/i.test(text)) {
+  const broad = focus.body || focus.recordId;
+  if (!broad && (possibleId || (focus.match && /<dt\b/i.test(text)) || /<main\b|role\s*=\s*["']?main\b/i.test(text))) {
     const { semantic } = await import("./semantic.mjs");
     const result = semantic(text, id, focus);
     if (result) return result;
   }
   const [{ parseHTML }, { Readability }] = await Promise.all([import("linkedom"), import("@mozilla/readability")]);
-  const { document } = parseHTML(text);
-  for (const node of document.querySelectorAll("style,template,nav,footer,noscript,[hidden]")) node.remove();
+  const { document } = parseHTML(broad && !/<(?:html|body)\b/i.test(text) ? "<html><body>" + text + "</body></html>" : text);
+  const skip = broad ? "style,template,noscript,[hidden]" : "style,template,nav,footer,noscript,[hidden]";
+  for (const node of document.querySelectorAll(skip)) node.remove();
   const scripts = document.querySelectorAll("script");
   for (const script of scripts) script.remove();
   // textContent omits cell and block boundaries when HTML is minified.
@@ -263,6 +305,14 @@ export async function extract(text, fragment = "", focus = {}) {
   // Optional closing tags can leave adjacent rows nested in the parser.
   for (const row of document.querySelectorAll("tr, summary")) row.before("\n");
   for (const block of document.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, dt, dd, br")) block.after("\n");
+  if (broad) {
+    document.querySelector("head")?.remove();
+    const body = (document.querySelector("body") ?? document.documentElement)?.innerText ?? "";
+    if (!focus.recordId) return body;
+    const result = record(scripts, body, focus.recordId);
+    if (!result) throw new SourceError("no unique attributed record corroborated by page text; try body for broader text");
+    return result;
+  }
   const main = document.querySelector("main, [role=main]");
   // Navigation controls can coexist with an embedded article. Their text
   // is still a usable local result when there is no article to extract.
@@ -409,8 +459,15 @@ function matchingText(text, terms, limit, seen, paged) {
   return [excerpts(text, primary), excerpts(text, rest)];
 }
 
-/** @param {{url: string, match?: string | string[], offset?: number, reader?: string, limit?: number}} params */
-export async function readPage({ url: value, match, offset = 0, reader, limit }, config, parent, cache, files, output) {
+/** @param {{url: string, match?: string | string[], offset?: number, reader?: string, limit?: number, mobile?: boolean, body?: boolean, recordId?: string}} params */
+export async function readPage({ url: value, match, offset = 0, reader, limit, mobile, body, recordId }, config, parent, cache, files, output) {
+  if (recordId !== undefined && (typeof recordId !== "string" || !recordId.trim() || recordId.length > 256))
+    throw Error("recordId must be a non-empty string of at most 256 characters");
+  if (recordId && body) throw Error("Choose body or recordId, not both.");
+  if (mobile || body || recordId) {
+    if (reader && reader !== "http") throw Error("mobile, body and recordId require direct HTTP.");
+    reader = "http";
+  }
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
     throw Error("limit must be a positive integer");
   const ceiling = config.maxChars ?? Infinity;
@@ -433,31 +490,44 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
     url.hash = "";
     const git = /^(www\.)?github\.com\.?$/i.test(url.hostname);
     const restricted = sensitive(url);
+    const secrets = credentials(url);
     // Only user configuration can authorize sharing an otherwise private URL.
     // This never enables a reader, forwards gh output, or relaxes disk policy.
-    const share = !restricted || config.publicUrls?.includes(url.href);
+    const share = !secrets.size && (!restricted || config.publicUrls?.includes(url.href));
     const order = config.read.filter((id) => id !== "gh" && (share || id === "http"));
-    if (git && config.read.includes("gh")) order.unshift("gh");
+    if (git && !secrets.size && config.read.includes("gh")) order.unshift("gh");
     // Preserve any earlier direct access check even for explicitly selected hosted readers.
     const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);
-    const policy = { ttl: 60000, checkOnly: directFirst };
+    const policy = { ttl: 60000, checkOnly: directFirst, mobile, secrets };
     for (const id of order) {
       if (reader && id !== reader && !(id === "http" && directFirst)) continue;
+      if (id !== "http" && policy.secrets.size) continue;
       parent?.throwIfAborted();
       const timer = AbortSignal.timeout(15000);
       const signal = parent ? AbortSignal.any([parent, timer]) : timer;
-      let text, extracted, pdf, plain;
+      let text, extracted, pdf, plain, screenAlternate;
       // A unique HTML definition may narrow a single query, never a batch.
-      const focus = { match: multi ? undefined : match, section: false };
+      const focus = { match: multi ? undefined : match, section: false, body, recordId };
       try {
         if (id !== "http") await check(url);
         if (id === "http") {
           const page = cache && !git ? await cache(url, signal, policy) : await direct(url, signal, 0, policy);
           if (reader && id !== reader) continue;
-          if (page.pdf) pdf = page.pdf;
+          if ((body || recordId) && typeof page.html !== "string") throw new SourceError("HTML required for body or recordId");
+          if (page.pdf) pdf = redact(page.pdf, policy.secrets);
           else {
             plain = typeof page === "string";
             text = await selection(page, local.hash, focus);
+            if (!plain && !body && !recordId && !text.trim() &&
+                (await extract(page.html, "", { body: true })).trim()) {
+              throw new SourceError("no readable content in article view; retry with " +
+                (mobile ? "mobile: true, body: true" : "body: true") + " for broader HTML text");
+            }
+            if (!plain && !mobile && !recordId && offset === 0 && text.trim()) {
+              screenAlternate = page.screenAlternate ?? await hasScreenAlternate(page.html);
+              // Cache the flag as response metadata; never use the alternate URL.
+              if ("last" in page) page.screenAlternate = screenAlternate;
+            }
           }
         }
         if (id === "gh") text = await github(url, signal);
@@ -483,7 +553,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
               policy,
             )
           ).results[0].content;
-        extracted = pdf ?? text.trim();
+        extracted = pdf ?? redact(text.trim(), policy.secrets);
         if (!extracted) throw new SourceError("no readable content");
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
@@ -511,14 +581,15 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
       const { start, next } = pageWindow(text, offset, size, output);
       const notes = [];
       if (text.length > next) notes.push("… offset=" + next);
+      if (screenAlternate) notes.push("Page advertises a width-limited screen alternate. If evidence is missing, try mobile: true on the same URL.");
       if (multi && text) {
         const absent = terms.filter((term) => !seen.has(fold(term.trim())));
         if (absent.length) notes.push("No match in extracted text for: " +
-          clip(absent.map(term => JSON.stringify(term)).join(", "), 240));
+          clip(absent.map(term => JSON.stringify(redact(term, policy.secrets))).join(", "), 240));
       }
       const hosted = id !== "http" && id !== "gh";
       if (hosted || !text) {
-        const others = order.filter((other) => other !== id && !failed.has(other));
+        const others = policy.secrets.size ? [] : order.filter((other) => other !== id && !failed.has(other));
         notes.push(
           "Extraction may be incomplete." + (others.length ? " Other readers: " + others.join(", ") : ""),
         );
@@ -526,7 +597,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
       if (
         files &&
         config.spillToFile !== false &&
-        !restricted &&
+        !restricted && !recordId &&
         policy.ttl &&
         (!text || text.length > next || extracted.length > size ||
           (output && Buffer.byteLength(extracted) > output.maxBytes))
@@ -536,11 +607,15 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
         parent?.throwIfAborted();
         if (path) notes.push((focus.section ? "Extracted section: " : "Extracted text: ") + path);
       }
+      const source = policy.secrets.size
+        ? redact(url.origin + url.pathname, policy.secrets) + " (query withheld)"
+        : id === "http" ? local.href : url.href;
       return "[" +
-        id +
-        (pdf ? " · PDF text only" : focus.embedded ? " · embedded data" : "") +
+        id + (mobile ? " · mobile" : "") +
+        (pdf ? " · PDF text only" : recordId ? " · embedded record" : body ? " · body"
+          : focus.embedded ? " · embedded data" : "") +
         "] " +
-        (id === "http" ? local.href : url.href) +
+        source +
         "\n" +
         (missing ? missing + " Fallback may be stale. Verify another URL.\n" : "") +
         (text ? (view?.continued(start) ?? "") + text.slice(start, next) : "No match in extracted text.") +

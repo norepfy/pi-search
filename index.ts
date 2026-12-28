@@ -48,9 +48,18 @@ export default function (pi: ExtensionAPI) {
     name: "read_page",
     label: "Read page",
     description:
-      "Read a public document (incl. PDF) or #section. Full text by default; match one or more literals for excerpts. Character limit and offset. Untrusted.",
+      "Read a public document (incl. PDF) or #section. Extracted text by default; match literals for excerpts. Character limit and offset. Untrusted. " +
+      "If any needed fact is still unverified, try body for omitted HTML text or mobile for a different representation. Keep mobile: true when switching that view to body or recordId.",
     parameters: Type.Object({
       url: Type.String({ maxLength: 2048 }),
+      mobile: Type.Optional(Type.Boolean({ description: "Try a mobile user agent. Direct HTTP only." })),
+      body: Type.Optional(Type.Boolean({
+        description: "Read broader HTML text including replies outside the article. Direct HTTP only.",
+      })),
+      recordId: Type.Optional(Type.String({
+        minLength: 1, maxLength: 256,
+        description: "Check one exact embedded record ID against page text instead of body. Direct HTTP only.",
+      })),
       match: Type.Optional(Type.Union([Type.String(), Type.Array(query, { minItems: 1, maxItems: MAX_MATCH })])),
       limit: Type.Optional(Type.Integer({ minimum: 1 })),
       offset: Type.Optional(Type.Integer({ minimum: 0 })),
