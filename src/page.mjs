@@ -50,9 +50,12 @@ async function check(url) {
   return addresses[0];
 }
 
-function localOnly(url) {
+function sensitive(url) {
   return Boolean(url.search || /(^|\.)(github\.com|githubusercontent\.com)\.?$/i.test(url.hostname));
 }
+
+// An article, heading or citation can start with the same words as a loading screen.
+const placeholder = /^just a moment[. …]*$/i;
 
 // Only direct public HTTP reads; never share across sessions or cache failures.
 export function pageCache(fetchPage = direct, now = Date.now) {
@@ -73,7 +76,7 @@ export function pageCache(fetchPage = direct, now = Date.now) {
         body?.trim() &&
         policy.ttl &&
         body.length <= 500000 &&
-        !/^(?:just a moment\b)|<title>just a moment\b/im.test(body.trim());
+        !placeholder.test(body.trim()) && !/<title>\s*just a moment[. …]*<\/title>/i.test(body);
       // Only this cached response owns its last selection. Do not retain a DOM.
       const value = reusable && text.html ? { html: body, last: null } : text;
       return { value: { page: value, ttl: policy.ttl }, ttl: reusable ? policy.ttl : 0 };
@@ -111,7 +114,7 @@ async function pageEncoding(bytes, type, html) {
 
 // Pin the socket to a validated address, including after every redirect.
 async function direct(url, signal, depth = 0, policy = {}) {
-  if (localOnly(url)) policy.ttl = 0;
+  if (sensitive(url)) policy.ttl = 0;
   const ip = await check(url);
   signal.throwIfAborted();
   const response = await new Promise((resolve, reject) => {
@@ -434,10 +437,12 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
     const local = new URL(url);
     url.hash = "";
     const git = /^(www\.)?github\.com\.?$/i.test(url.hostname);
-    const restricted = localOnly(url);
-    const order = git
-      ? ["gh", "http"].filter((id) => config.read.includes(id))
-      : config.read.filter((id) => id !== "gh" && (!restricted || id === "http"));
+    const restricted = sensitive(url);
+    // Only user configuration can authorize sharing an otherwise private URL.
+    // This never enables a reader, forwards gh output, or relaxes disk policy.
+    const share = !restricted || config.publicUrls?.includes(url.href);
+    const order = config.read.filter((id) => id !== "gh" && (share || id === "http"));
+    if (git && config.read.includes("gh")) order.unshift("gh");
     // Preserve any earlier direct access check even for explicitly selected hosted readers.
     const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);
     const policy = { ttl: 60000, checkOnly: directFirst };
@@ -484,7 +489,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
             )
           ).results[0].content;
         extracted = pdf ?? text.trim();
-        if (!extracted || /^just a moment\b/i.test(extracted)) throw new SourceError("no readable content");
+        if (!extracted || placeholder.test(extracted)) throw new SourceError("no readable content");
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
         if (e instanceof Missing) missing = e.message + " from site.";
@@ -551,6 +556,6 @@ export async function readPage({ url: value, match, offset = 0, reader, limit },
     throw Error("Invalid or non-public URL");
   }
   if (missing) throw Error(missing + " Verify another URL before citing.");
-  if (!failed.size) throw Error("No applicable reader in /setup-search");
+  if (!failed.size) throw Error("No applicable reader. Check /setup-search. GitHub and query URLs stay local unless listed in publicUrls.");
   throw Error("Read failed: " + [...failed].map(([id, reason]) => `${id} (${reason})`).join(", "));
 }

@@ -72,7 +72,7 @@ read_page({ url, offset: 12000, limit: 8000 })  // 使用上次返回的 offset
 - **API 密钥：** 标准环境变量优先于 JSON 的 `apiKeys`（键为小写服务商名，如 `exa`）：`KEENABLE_API_KEY`、`EXA_API_KEY`、`PERPLEXITY_API_KEY`、`PARALLEL_API_KEY`、`BRAVE_API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。未设置时 `openai` 和 `deepseek` 可复用 Pi 同名 API Key。
 - **`codex` 与 `openai`：** `codex` 使用 Pi 的 `openai-codex` 订阅；`openai` 是独立的 OpenAI API Credits 渠道（默认关闭，`"openaiModel": "gpt-5-mini"`）。
 - **读取 ID：** `http`（本地）、`jina`、`keenable`、`exa-mcp`（匿名远程，需单独启用）、`gh`（默认关闭，通过 GitHub CLI 读取仓库/Issue/PR，可能含私有内容）。
-- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的 URL 不会转发给托管提取器。仅提交无密钥的公开网址。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
+- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的网址默认只在本地读取。要让已启用的托管提取器读取某个公开链接，可在 `search/settings.json` 添加 `"publicUrls": ["https://example.org/news?page=2"]`。按完整网址匹配，包含全部查询参数，不含片段。请勿列入签名链接或密钥。此设置不会启用新服务，也不会转发本地读取的内容。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
 
 </details>
 

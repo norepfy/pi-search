@@ -1,6 +1,6 @@
 {
   "name": "pi-buff-search",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Keyless web search, anchor-aware page reading, and local PDF extraction for Pi with ordered fallback and zero setup required.",
   "repository": {
     "type": "git",

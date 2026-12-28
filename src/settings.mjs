@@ -21,6 +21,16 @@ export function load(path) {
       width: "auto",
       ...raw,
     };
+    if (config.publicUrls !== undefined) {
+      if (!Array.isArray(config.publicUrls)) throw Error();
+      config.publicUrls = config.publicUrls.map(value => {
+        if (typeof value !== "string") throw Error();
+        const url = new URL(value);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.port) throw Error();
+        url.hash = "";
+        return url.href;
+      });
+    }
     for (const [kind, items] of Object.entries(catalogs)) {
       const ids = config[kind];
       if (
@@ -39,7 +49,7 @@ export function load(path) {
       throw Error();
     return config;
   } catch {
-    throw Error("Invalid search/settings.json: check search/read IDs, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
+    throw Error("Invalid search/settings.json: check search/read IDs, publicUrls, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
   }
 }
 
