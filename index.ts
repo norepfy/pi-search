@@ -1,9 +1,9 @@
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, getAgentDir, readStoredCredential, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
+import { Input, matchesKey, Key, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { catalogs, load, save } from "./src/settings.mjs";
-import { credential, search, searchCache } from "./src/search.mjs";
+import { catalogs, charRange, load, save, validMaxChars } from "./src/settings.mjs";
+import { credential, DEFAULT_SEARCH_CHARS, search, searchCache } from "./src/search.mjs";
 import { githubStatus, MAX_MATCH, readPage, pageCache } from "./src/page.mjs";
 import { extractionFiles } from "./src/extractions.mjs";
 
@@ -80,7 +80,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
   pi.registerCommand("setup-search", {
-    description: "Enable and order search sources and readers",
+    description: "Configure search sources, readers, parallelism and output limits",
     async handler(_, ctx) {
       if (!ctx.hasUI) {
         ctx.ui.notify("Requires interactive Pi", "warning");
@@ -107,18 +107,39 @@ export default function (pi: ExtensionAPI) {
         });
       };
       const menu = { search: rows("search"), read: rows("read") };
+      const state = () => JSON.stringify([menu, config.width, config.maxChars]);
+      const initial = state();
       const apply = await ctx.ui.custom<boolean>((tui, theme, _keys, done) => {
         let kind: "search" | "read" = "search",
           cursor = 0;
         let hint = "";
+        let chars: Input | undefined;
         return {
           invalidate() {},
           handleInput(data: string) {
             const options = menu[kind];
             hint = "";
+            if (chars) {
+              chars.handleInput(data);
+              return tui.requestRender();
+            }
             if (matchesKey(data, Key.escape)) return done(false);
             if (matchesKey(data, Key.enter)) return done(true);
-            if (matchesKey(data, Key.tab)) {
+            if (matchesKey(data, "c")) {
+              chars = new Input({ prompt: "Chars: ", placeholder: "Keep current" });
+              chars.onEscape = () => { chars = undefined; };
+              chars.onSubmit = (value) => {
+                const digits = value.trim();
+                if (digits && (!/^\d+$/.test(digits) || !validMaxChars(Number(digits)))) {
+                  hint = `Enter a whole number from ${charRange}.`;
+                  return;
+                }
+                if (digits) config.maxChars = Number(digits);
+                chars = undefined;
+              };
+            } else if (matchesKey(data, "d")) {
+              delete config.maxChars;
+            } else if (matchesKey(data, Key.tab)) {
               kind = kind === "search" ? "read" : "search";
               cursor = 0;
             } else if (matchesKey(data, Key.up) || matchesKey(data, "k")) {
@@ -144,6 +165,18 @@ export default function (pi: ExtensionAPI) {
             tui.requestRender();
           },
           render(width: number) {
+            const limit = config.maxChars === undefined
+              ? `Chars: Default (search ${DEFAULT_SEARCH_CHARS}, no extra page cap)`
+              : `Chars: ${config.maxChars} per search or page read`;
+            if (chars) {
+              return [
+                theme.fg("accent", limit),
+                `New limit for both search and page reads (${charRange})`,
+                ...chars.render(width),
+                theme.fg("warning", hint),
+                "Enter Apply   Esc Back",
+              ].map((line) => truncateToWidth(line, width));
+            }
             const labels: Record<string, string> = catalogs[kind];
             let rank = 0;
             const page = kind === "search" ? "[Search]   Read" : " Search   [Read]";
@@ -153,6 +186,7 @@ export default function (pi: ExtensionAPI) {
                 : "Try in order";
             return [
               theme.fg("accent", "Pi Search   " + page + "   " + mode),
+              limit,
               ...menu[kind].map(({ id, enabled }, i) => {
                 const line =
                   (cursor === i ? "› " : "  ") +
@@ -164,7 +198,7 @@ export default function (pi: ExtensionAPI) {
               }),
               theme.fg("warning", hint || "Enabled services may receive queries or URLs. Fees may apply."),
               "↑↓ or j/k Select   Shift+↑↓ or J/K Reorder   Space Toggle   Tab Switch",
-              (kind === "search" ? "p Parallel   " : "") + "Enter Save   Esc Cancel",
+              (kind === "search" ? "p Parallel   " : "") + "c Edit chars   d Default chars   Enter Save   Esc Cancel",
               ...(kind === "search"
                 ? [theme.fg("dim", "Auto: AI may combine keyless sources. Keys are not verified.")]
                 : []),
@@ -172,7 +206,7 @@ export default function (pi: ExtensionAPI) {
           },
         };
       });
-      if (apply) {
+      if (apply && state() !== initial) {
         const order: Record<string, string[]> = {};
         for (const kind of ["search", "read"] as const) {
           const ids = menu[kind].map((row) => row.id);

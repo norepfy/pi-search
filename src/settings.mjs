@@ -5,6 +5,13 @@ import { anonymousSources, searches } from "./search.mjs";
 import { readers } from "./page.mjs";
 
 export const catalogs = { search: searches, read: readers };
+
+const minChars = 500, maxChars = 30000;
+export const charRange = `${minChars}–${maxChars}`;
+export function validMaxChars(value) {
+  return Number.isInteger(value) && value >= minChars && value <= maxChars;
+}
+
 export function load(path) {
   let json;
   try {
@@ -43,13 +50,12 @@ export function load(path) {
     if (
       (config.spillToFile !== undefined && typeof config.spillToFile !== "boolean") ||
       !["auto", 1, 2, 3].includes(config.width) ||
-      (config.maxChars !== undefined &&
-        (!Number.isInteger(config.maxChars) || config.maxChars < 500 || config.maxChars > 30000))
+      (config.maxChars !== undefined && !validMaxChars(config.maxChars))
     )
       throw Error();
     return config;
   } catch {
-    throw Error("Invalid search/settings.json: check search/read IDs, publicUrls, spillToFile, width (auto or 1–3) and maxChars (500–30000)");
+    throw Error(`Invalid search/settings.json: check search/read IDs, publicUrls, spillToFile, width (auto or 1–3) and maxChars (${charRange})`);
   }
 }
 

@@ -16,6 +16,7 @@ export function failureReason(error, timer) {
   return "no usable response";
 }
 
+export const DEFAULT_SEARCH_CHARS = 6000;
 export const anonymousSources = Object.freeze(["exa-mcp", "parallel-mcp", "keenable"]);
 
 export const searches = {
@@ -412,7 +413,7 @@ export async function search(params, config, ctx, signal, run = lookup) {
   if (queries.some(hasCredentialUrl)) throw Error("Do not send credential URLs to search. Use read_page locally.");
   const n = params.limit ?? (queries.length > 1 ? 5 : 3);
   // Reserve enough of the output budget for each query, even if the first is verbose.
-  const budget = Math.floor(((config.maxChars ?? 6000) + 1) / queries.length);
+  const budget = Math.floor(((config.maxChars ?? DEFAULT_SEARCH_CHARS) + 1) / queries.length);
   const batches = sourceBatches(config, params.sources);
   const sections = await Promise.all(
     queries.map(async (q, i) => {

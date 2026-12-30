@@ -53,15 +53,17 @@ On the first result page of a non-mobile direct HTML read, an explicit screen al
 
 Direct HTTP decodes gzip responses before extracting text, with size limits on both the wire response and the decoded bytes.
 
-Without `match` or `limit`, pages are bounded only by Pi's single-output safety limits (currently 50 KiB or 2,000 lines) and remaining context. Overflow returns `… offset=N`—a UTF-16 offset, not a page number; keep the same URL, reader, presentation, and match options and never add offsets manually. Restart Pi fully after upgrading to clear cached modules.
+By default, without `match` or `limit`, pages are bounded only by Pi's single-output safety limits (currently 50 KiB or 2,000 lines) and remaining context. Overflow returns `… offset=N`—a UTF-16 offset, not a page number; keep the same URL, reader, presentation, and match options and never add offsets manually. Restart Pi fully after upgrading to clear cached modules.
 
 ## `/setup-search`
 
 > **Before enabling providers:** Checking a provider authorizes sending queries or URLs to that service (API calls may be billed). Setting an API key alone does not enable it. To keep page reads local-only, set `"read": ["http"]`. Keyless services can still rate-limit. All web content, search snippets, extracted text, and spill files are untrusted.
 
 - `Tab` switches Search / Read · `↑`/`↓` or `j`/`k` moves · `Space` toggles without reordering
-- `Shift+Arrow` or `J`/`K` reorders (including disabled items) · `p` cycles parallel mode (`Auto` / `1` / `2` / `3`)
-- `Enter` saves · `Esc` cancels (applies to the next call; does not abort in-flight requests)
+- `Shift+Arrow` or `J`/`K` reorders (including disabled items) · `p` on Search changes only parallelism (`Auto` / `1` / `2` / `3`)
+- `c` on either tab edits `maxChars` (500–30,000). The same cap applies to all results in one search combined and to each page read. `Enter` applies the edit (blank keeps the current value); `Esc` discards it.
+- `d` in the menu removes `maxChars`: search defaults to 6,000 characters, with no extra cap on page reads. Setting `6000` explicitly caps both.
+- In the menu, `Enter` saves changes for the next call. `Esc` discards all changes. Neither affects calls in progress.
 
 Config lives at `~/.pi/agent/search/settings.json` (Pi agent directory):
 
@@ -90,7 +92,7 @@ This searches the first two providers in parallel, falling back to the third onl
 <summary>Parallelism, caps, caching, PDF & spill files</summary>
 
 - **Parallelism & width:** Default `width: "auto"` hits the preferred provider and falls back on failure, rate limits, timeouts, or no valid links. Agents may pass `sources: 2` or `3` to query adjacent keyless providers in parallel (queries × sources multiply requests; 2×2 = up to 4). Results interleave by unique URL across sources. Fixed widths (`1`, `2`, `3`) override `sources`. Keyed/subscription providers are off by default and never expand in parallel under `Auto`. Existing `search` and `read` arrays (even empty) are never auto-appended; `menuOrder` affects the menu only.
-- **Caps:** 1–4 queries per search; `limit` is merged results per query (default 3 single / 5 batch, range 1–10). Combined search snippets default to 6,000 chars (does not limit page reads). JSON `"maxChars"` (500–30000) caps both search snippets and single page reads (cannot be overridden by `limit`).
+- **Caps:** 1–4 queries per search; `limit` is merged results per query (default 3 single / 5 batch, range 1–10). A tool’s `limit` cannot raise the `maxChars` cap.
 - **`read_page` matching & PDF:** Honors `#anchors` (headings, legacy anchors, collapsible details). `match` takes 1–16 literals on one extraction (not all must match), prioritizing distinct hits, merging overlaps, and preserving numbers/dates at cut edges when possible. Direct HTTP parses `application/pdf` locally with Poppler `pdftotext` (if executable on `PATH`) or bundled `unpdf`—text only, no OCR, 1-based physical PDF page numbers, `#page=121` scoping, 6 MB download / 8 s parse / ~3 MB text budget. Falls back according to enabled order on failure/empty/overflow (use only `http` to keep URLs local).
 - **Caching & spill files:** Direct HTTP caches up to 8 bodies (500k chars, 60 s) plus last extracted text (no DOM tree); GitHub, remote extractions, failures, and `no-store` responses are not cached. Page wording does not trigger fallback or prevent caching. Scripted pages with only navigation or controls can yield labelled `embedded data` from JSON without executing scripts. If the result is a waiting page, try another enabled `reader`. Anonymous searches (`keenable`, `exa-mcp`, `parallel-mcp`) coalesce concurrent identical requests and cache up to 16 successes (30 s); HTTP 429 honors `Retry-After` (up to 60 s, default 5 s). Keyed/subscription searches are not reused. Long bodies or unmatched `match` queries may write a local spill file (extracted text only; up to 8/session, FIFO eviction, cleaned on exit/switch/reload; disabled via `"spillToFile": false`; never written for GitHub, query strings, or `no-store`). Pass `reader` to pick another enabled reader without invoking unrelated remote services; misses do not retry automatically.
 
