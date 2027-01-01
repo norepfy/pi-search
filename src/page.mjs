@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { sessionCache } from "./cache.mjs";
-import { credentials, redact } from "./credentials.mjs";
+import { credentials, redact, redactLinks } from "./credentials.mjs";
 import { record } from "./record.mjs";
 import { numericEdge, pageWindow } from "./boundary.mjs";
 import { PdfFailure, pdfText, pdfView } from "./pdf.mjs";
@@ -15,6 +15,18 @@ import { clip, failureReason, mcpContent, request, SourceError } from "./search.
 export const MAX_MATCH = 16;
 const decompress = promisify(gunzip);
 const mobileAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
+// Bind reuse to the address checked for this hop, not just its host.
+// Node's agent already unrefs idle sockets; bound them across hosts too.
+function pinned(Agent) {
+  return new class extends Agent {
+    getName(options) {
+      return super.getName(options) + ":" + options.checkedAddress;
+    }
+  }({ keepAlive: true, maxTotalSockets: 32, timeout: 5000 });
+}
+const httpAgent = pinned(http.Agent);
+const httpsAgent = pinned(https.Agent);
 
 export const readers = {
   http: "HTTP · Direct",
@@ -63,6 +75,9 @@ function sensitive(url) {
 export function pageCache(fetchPage = direct, now = Date.now) {
   const pages = sessionCache(8, now);
   return async (url, caller, output) => {
+    // Fragments aren't sent over HTTP. A private read must not join an
+    // ordinary request for the same fragmentless URL or lose its redactions.
+    if (output?.secrets?.size) return fetchPage(url, caller, 0, output);
     const { checkOnly, mobile } = output ?? {};
     const key = (checkOnly ? "check:" : mobile ? "mobile:" : "") + url.href;
     const result = await pages(key, caller, async (signal) => {
@@ -90,6 +105,11 @@ function charset(type) {
   return type?.match(/(?:^|;)\s*charset\s*=\s*["']?\s*([^"'\s;]+)/i)?.[1];
 }
 
+async function metaTags(html) {
+  const { DomUtils, parseDocument } = await import("htmlparser2");
+  return DomUtils.getElementsByTagName("meta", parseDocument(html));
+}
+
 async function pageEncoding(bytes, type, html) {
   const bom = bytes.toString("hex", 0, 3);
   if (bom === "efbbbf") return "utf-8";
@@ -100,9 +120,7 @@ async function pageEncoding(bytes, type, html) {
 
   // HTML encoding declarations belong in the first 1024 bytes. Parse tags,
   // not charset-like strings inside comments, scripts or unrelated metadata.
-  const { DomUtils, parseDocument } = await import("htmlparser2");
-  const head = parseDocument(bytes.toString("latin1", 0, 1024));
-  for (const { attribs } of DomUtils.getElementsByTagName("meta", head)) {
+  for (const { attribs } of await metaTags(bytes.toString("latin1", 0, 1024))) {
     if (attribs.charset) return attribs.charset;
     if (attribs["http-equiv"]?.toLowerCase() === "content-type") {
       const encoding = charset(attribs.content);
@@ -111,10 +129,26 @@ async function pageEncoding(bytes, type, html) {
   }
 }
 
+async function metaRefresh(html, base) {
+  if (html.length > 4096 || !/\brefresh\b/i.test(html)) return null;
+  for (const { attribs } of await metaTags(html)) {
+    if (attribs["http-equiv"]?.toLowerCase() !== "refresh") continue;
+    const match = attribs.content?.trim().match(/^0(?:\.0+)?\s*;\s*url\s*=\s*(["']?)(.+?)\1$/i);
+    if (!match) continue;
+    try {
+      const target = new URL(match[2], base);
+      target.hash = "";
+      if (["http:", "https:"].includes(target.protocol) && target.href !== base.href) return target;
+    } catch {}
+  }
+  return null;
+}
+
 // Pin the socket to a validated address, including after every redirect.
 async function direct(url, signal, depth = 0, policy = {}) {
   if (sensitive(url)) policy.ttl = 0;
   if (depth) for (const secret of credentials(url)) policy.secrets.add(secret);
+  if (policy.secrets.size) policy.ttl = 0;
   if (policy.secrets.size && url.protocol !== "https:") throw new Blocked();
   const ip = await check(url);
   signal.throwIfAborted();
@@ -123,13 +157,15 @@ async function direct(url, signal, depth = 0, policy = {}) {
       .get(
         url,
         {
-          agent: false,
+          agent: url.protocol === "https:" ? httpsAgent : httpAgent,
+          checkedAddress: ip.address,
           signal,
           family: ip.family,
           lookup: (_, opts, cb) => cb(null, ip.address, ip.family),
           headers: {
             "user-agent": policy.mobile ? mobileAgent : "pi-search/0.1",
             accept: "text/html,text/plain,text/markdown,application/pdf",
+            "accept-encoding": "gzip",
           },
         },
         resolve,
@@ -191,7 +227,15 @@ async function direct(url, signal, depth = 0, policy = {}) {
   // Unsupported labels or malformed bytes must fall through to the next reader, not enter the cache.
   const encoding = await pageEncoding(bytes, type, html);
   const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-  return html ? { html: text, url: url.href } : text;
+  if (html) {
+    const refresh = await metaRefresh(text, url);
+    if (refresh) {
+      if (depth >= 4) throw new SourceError("too many redirects");
+      return direct(refresh, signal, depth + 1, policy);
+    }
+    return { html: text, url: url.href };
+  }
+  return text;
 }
 
 // On a script-only shell, try public article metadata or repeated attributed
@@ -519,7 +563,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
     url.hash = "";
     const git = /^(www\.)?github\.com\.?$/i.test(url.hostname);
     const restricted = sensitive(url);
-    const secrets = credentials(url);
+    const secrets = credentials(local);
     // Only user configuration can authorize sharing an otherwise private URL.
     // This never enables a reader, forwards gh output, or relaxes disk policy.
     const share = !secrets.size && (!restricted || config.publicUrls?.includes(url.href));
@@ -527,7 +571,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
     if (git && !secrets.size && config.read.includes("gh")) order.unshift("gh");
     // Preserve any earlier direct access check even for explicitly selected hosted readers.
     const directFirst = order.includes("http") && order.indexOf("http") < order.indexOf(reader);
-    const policy = { ttl: 60000, checkOnly: directFirst, mobile, secrets };
+    const policy = { ttl: secrets.size ? 0 : 60000, checkOnly: directFirst, mobile, secrets };
     for (const id of order) {
       if (reader && id !== reader && !(id === "http" && directFirst)) continue;
       if (id !== "http" && policy.secrets.size) continue;
@@ -543,7 +587,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
           const page = cache && !git ? await cache(url, signal, policy) : await direct(url, signal, 0, policy);
           if (reader && id !== reader) continue;
           if ((body || recordId) && typeof page.html !== "string") throw new SourceError("HTML required for body, links or recordId");
-          if (page.pdf) pdf = redact(page.pdf, policy.secrets);
+          if (page.pdf) pdf = redact(redactLinks(page.pdf), policy.secrets);
           else {
             plain = typeof page === "string";
             text = await selection(page, local.hash, focus);
@@ -577,7 +621,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
               policy,
             )
           ).results[0].content;
-        extracted = pdf ?? redact(text.trim(), policy.secrets);
+        extracted = pdf ?? redact(redactLinks(text.trim()), policy.secrets);
         if (!extracted) throw new SourceError("no readable content");
       } catch (e) {
         if (e instanceof Blocked || e instanceof Denied || e instanceof Unresolved) throw e;
@@ -598,7 +642,12 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
         if (!literals.length) return [normalized];
         if (focus.section && !local.hash && normalized.length <= ceiling && fold(normalized).includes(literals[0]))
           return [normalized];
-        return matchingText(normalized, literals, ceiling, seen, !!pdf);
+        const hits = matchingText(normalized, literals, ceiling, seen, !!pdf);
+        // If excerpts omit less than one line of a selected section, keep
+        // its original order and ending instead of cutting off a final fact.
+        if (focus.section && seen.size && normalized.length <= ceiling &&
+            normalized.length <= hits[0].length + hits[1].length + 64) return [normalized];
+        return hits;
       };
       const view = pdf && pdfView(pdf, local.hash, select, offset);
       text = view ? view.text : select(extracted).filter(Boolean).join(gap);
@@ -609,7 +658,7 @@ export async function readPage({ url: value, match, offset = 0, reader, limit, m
       if (multi && text) {
         const absent = terms.filter((term) => !seen.has(fold(term.trim())));
         if (absent.length) notes.push("No match in extracted text for: " +
-          clip(absent.map(term => JSON.stringify(redact(term, policy.secrets))).join(", "), 240));
+          clip(absent.map(term => JSON.stringify(redact(redactLinks(term), policy.secrets))).join(", "), 240));
       }
       const hosted = id !== "http" && id !== "gh";
       if (hosted || !text) {

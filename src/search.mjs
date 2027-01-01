@@ -1,6 +1,6 @@
 import { sessionCache } from "./cache.mjs";
 import { numericEdge } from "./boundary.mjs";
-import { credentials, hasCredentialUrl } from "./credentials.mjs";
+import { credentials, hasCredentialUrl, redactLinks } from "./credentials.mjs";
 
 // Only return our own messages and known codes. Provider errors can contain credentials.
 export class SourceError extends Error {}
@@ -19,19 +19,29 @@ export function failureReason(error, timer) {
 export const DEFAULT_SEARCH_CHARS = 6000;
 export const anonymousSources = Object.freeze(["exa-mcp", "parallel-mcp", "keenable"]);
 
+// Default catalog order informed by NEEDLE (https://keenableai.github.io/needle/#top, snapshot 2026-12-28).
+// No live ranking dependency.
+// Verified NEEDLE overall ranks: perplexity-fast 83%, Keenable 79%, exa-lite 77%,
+// brave-llmcontext 76%, parallel-fast 73%, deepseek 67%.
+// Local ordering (not ranked on NEEDLE): anonymous keyless endpoints (bench/providers.md),
+// then OpenAI subscription / credits.
 export const searches = {
-  "exa-lite": "Exa Lite",
-  parallel: "Parallel Fast",
+  perplexity: "Perplexity Fast",
   "keenable-api": "Keenable API",
+  "exa-lite": "Exa Lite",
+  brave: "Brave LLM Context",
+  parallel: "Parallel Fast",
+  deepseek: "DeepSeek",
   "exa-mcp": "Exa MCP",
   "parallel-mcp": "Parallel MCP",
   keenable: "Keenable · anonymous",
-  perplexity: "Perplexity Fast",
-  brave: "Brave LLM Context",
-  deepseek: "DeepSeek",
   codex: "OpenAI · Codex subscription",
   openai: "OpenAI API · Credits",
 };
+
+export function providerOf(id) {
+  return id === "codex" || id === "openai" ? "openai" : id.split("-")[0];
+}
 
 export async function request(url, signal, body, headers = {}, raw = false, policy) {
   const r = await fetch(url, {
@@ -290,7 +300,7 @@ function excerpt(raw, query, limit) {
   if (plain.length <= limit) return plain;
   const lines = ranked.map(({ line }) => line);
   ranked.sort((a, b) => b.score - a.score || a.line.length - b.line.length);
-  if (!ranked[0]?.score || lines.length === 1) return clip(plain, Math.min(limit, 330));
+  if (!ranked[0]?.score || lines.length === 1) return clip(plain, limit);
   const chosen = new Set();
   let left = limit;
   for (const { line, i } of ranked) {
@@ -318,8 +328,8 @@ function hits(rows, n) {
     .slice(0, n)
     .map((r) => ({
       url: r.url,
-      title: clean(r.title, 130),
-      snippet: clip(String(
+      title: clean(redactLinks(String(r.title ?? "")), 130),
+      snippet: clip(redactLinks(String(
         r.snippet ||
           r.highlights ||
           r.excerpts ||
@@ -329,7 +339,7 @@ function hits(rows, n) {
           r.content ||
           r.text ||
           "",
-      ), 4096),
+      )), 4096),
     }));
 }
 
@@ -354,17 +364,37 @@ export function searchCache(now = Date.now) {
   };
 }
 
-// Preserve priority. In auto mode only adjacent anonymous sources may overlap.
+// Preserve priority. Sequential mode follows active order strictly one entry at a time.
+// Parallel mode selects the first enabled entry per distinct provider in active order;
+// same-provider enabled entries stay in that provider's slot as failure-only backups.
+// In auto mode, only adjacent anonymous sources may overlap.
 function sourceBatches({ search, width }, sources) {
+  const effective = width === "auto" ? sources : width;
+  if (![2, 3].includes(effective)) return search.map((id) => [[id]]);
+
+  const groupDistinct = (ids) => {
+    const slots = [...Map.groupBy(ids, providerOf).values()];
+    const batches = [];
+    for (let i = 0; i < slots.length; i += effective) batches.push(slots.slice(i, i + effective));
+    return batches;
+  };
+
+  if (width !== "auto") return groupDistinct(search);
+
   const batches = [];
-  const requested = [2, 3].includes(sources) ? sources : 1;
+  let anon = [];
+  const flush = () => {
+    if (anon.length) batches.push(...groupDistinct(anon));
+    anon = [];
+  };
   for (const id of search) {
-    const last = batches.at(-1);
-    if (last && last.length < (width === "auto" ? requested : width) &&
-        (width !== "auto" || (anonymousSources.includes(id) && anonymousSources.includes(last[0]))))
-      last.push(id);
-    else batches.push([id]);
+    if (anonymousSources.includes(id)) anon.push(id);
+    else {
+      flush();
+      batches.push([[id]]);
+    }
   }
+  flush();
   return batches;
 }
 
@@ -423,17 +453,20 @@ export async function search(params, config, ctx, signal, run = lookup) {
       for (const batch of batches) {
         signal?.throwIfAborted();
         const groups = await Promise.all(
-          batch.map(async (id) => {
-            const timeout = AbortSignal.timeout(id === "codex" || id === "openai" ? 60000 : 10000);
-            try {
-              const caller = signal ? AbortSignal.any([signal, timeout]) : timeout;
-              const fetchHits = async (s) => hits(await run(id, q, n, config, ctx, s), n);
-              const rows = await (ctx?.queries ? ctx.queries(id, q, n, caller, fetchHits) : fetchHits(caller));
-              if (rows.length) return rows.map((r) => ({ ...r, id }));
-              failures.push(id + ": empty");
-            } catch (e) {
+          batch.map(async (slot) => {
+            for (const id of slot) {
               signal?.throwIfAborted();
-              failures.push(id + ": " + failureReason(e, timeout));
+              const timeout = AbortSignal.timeout(id === "codex" || id === "openai" ? 60000 : 10000);
+              try {
+                const caller = signal ? AbortSignal.any([signal, timeout]) : timeout;
+                const fetchHits = async (s) => hits(await run(id, q, n, config, ctx, s), n);
+                const rows = await (ctx?.queries ? ctx.queries(id, q, n, caller, fetchHits) : fetchHits(caller));
+                if (rows.length) return rows.map((r) => ({ ...r, id }));
+                failures.push(id + ": empty");
+              } catch (e) {
+                signal?.throwIfAborted();
+                failures.push(id + ": " + failureReason(e, timeout));
+              }
             }
             return [];
           }),

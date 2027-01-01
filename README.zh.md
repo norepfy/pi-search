@@ -80,18 +80,18 @@ HTTP 直连会先解压 gzip 响应再提取文本，传输数据和解压后的
 <details>
 <summary>服务 ID、密钥与安全规则</summary>
 
-- **搜索 ID：** `exa-mcp`、`parallel-mcp`、`keenable`、`keenable-api`、`exa-lite`、`perplexity`、`parallel`、`brave`、`deepseek`、`codex`、`openai`。菜单只查本机配置，不发验证请求。
+- **搜索 ID：** 菜单默认顺序参考 [NEEDLE](https://keenableai.github.io/needle/#top)（`2026-12-28` 静态快照，无实时榜单依赖）。NEEDLE 已核验总分顺序：`perplexity`（83%）、`keenable-api`（79%）、`exa-lite`（77%）、`brave`（76%）、`parallel`（73%）、`deepseek`（67%）。未上榜、按本地规则排序：免密钥端点 `exa-mcp`、`parallel-mcp`、`keenable`（依据本地 [providers.md](https://github.com/norepfy/pi-buff/blob/main/tests/packages/pi-search/bench/providers.md)），然后是 `codex`、`openai`。菜单只查本机配置，不发验证请求。
 - **API 密钥：** 标准环境变量优先于 JSON 的 `apiKeys`（键为小写服务商名，如 `exa`）：`KEENABLE_API_KEY`、`EXA_API_KEY`、`PERPLEXITY_API_KEY`、`PARALLEL_API_KEY`、`BRAVE_API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`。未设置时 `openai` 和 `deepseek` 可复用 Pi 同名 API Key。
 - **`codex` 与 `openai`：** `codex` 使用 Pi 的 `openai-codex` 订阅；`openai` 是独立的 OpenAI API Credits 渠道（默认关闭，`"openaiModel": "gpt-5-mini"`）。
 - **读取 ID：** `http`（本地）、`jina`、`keenable`、`exa-mcp`（匿名远程，需单独启用）、`gh`（默认关闭，通过 GitHub CLI 读取仓库/Issue/PR，可能含私有内容）。
-- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的网址默认只在本地读取。要让已启用的托管提取器读取某个公开链接，可在 `search/settings.json` 添加 `"publicUrls": ["https://example.org/news?page=2"]`。按完整网址匹配，包含全部查询参数，不含片段。请勿列入签名链接或密钥。已识别的凭据参数（如 `xsec_token`、`access_token`、`signature`）不适用此例外：只允许 HTTPS 直连，回执来源隐藏查询参数，也禁止经搜索发送。此保护不会清除 Pi 历史中的原消息或工具参数，未知凭据格式可能无法识别。此设置不会启用新服务，也不会转发本地读取的内容。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
+- **转发与源站规则：** `github.com`、`githubusercontent.com` 及其子域和带查询参数的网址默认只在本地读取。要让已启用的托管提取器读取某个公开链接，可在 `search/settings.json` 添加 `"publicUrls": ["https://example.org/news?page=2"]`。按完整网址匹配，包含全部查询参数，不含片段。请勿列入签名链接或密钥。查询参数或片段中的已识别凭据（如 `xsec_token`、`access_token`、`signature`、`pwd`）和 Agent Link 邀请链接不适用此例外：只允许 HTTPS 直连公网源站，不交给托管提取器或搜索，不缓存、不写临时文件，引用来源隐藏凭据。此保护不会清除 Pi 历史中的原消息或工具参数，未知凭据格式可能无法识别。此设置不会启用新服务，也不会转发本地读取的内容。托管服务自行处理 DNS 和跳转；本地 DNS 失败时停止读取，不猜测替代域名。源站返回 `404`/`410` 时远程回退内容会附失效提示。搜索摘要不代表链接有效。
 
 </details>
 
 <details>
 <summary>并行、上限、缓存、PDF 与临时文件</summary>
 
-- **并行与 `width`：** 默认 `width: "auto"`，先查首选源，失败/限流/超时/无有效链接时按序回退。Agent 可传 `sources: 2` 或 `3` 并行查相邻免密钥源（查询数 × 来源数相乘，2×2 最多 4 次请求），结果按来源轮流取不同 URL。固定 `width`（`1`/`2`/`3`）覆盖 `sources`。带密钥/订阅源默认关闭，且 `Auto` 下不会并行扩展。已有 `search` 和 `read` 数组（含空数组）不会自动追加；`menuOrder` 只影响菜单。
+- **并行与 `width`：** 默认 `width: "auto"`，先查首选源，失败/限流/超时/无有效链接时按序回退。Agent 可传 `sources: 2` 或 `3` 并行查相邻免密钥源（查询数 × 来源数相乘，2×2 最多 4 次请求）。并行时按生效顺序优先选取不同服务商的首个已启用入口（`exa-lite`/`exa-mcp`、`parallel`/`parallel-mcp`、`keenable-api`/`keenable`、`codex`/`openai` 归为同一服务商），同一服务商的其他已启用入口仅在失败或无结果时作为该槽位回退。结果按服务商槽位轮流取不同 URL。固定 `width`（`1`/`2`/`3`）覆盖 `sources`；`width: 1` 严格按生效顺序逐条尝试。带密钥/订阅源默认关闭，且 `Auto` 下不会并行扩展。已有 `search` 和 `read` 数组（含空数组）不会自动追加；`menuOrder` 只影响菜单。
 - **数量上限：** 每次搜索 1–4 个查询；`limit` 为每查询合并后条数（单查默认 3，批量每条默认 5，范围 1–10）。工具的 `limit` 不能突破 `maxChars` 上限。
 - **`read_page` 定位与 PDF：** 支持 `#锚点`（标题、旧式命名锚点、折叠详情）。`match` 同页可传 1–16 个字面量（复用一次提取，不要求全命中），优先展示不同词、合并重叠，并尽量在切点保留完整数字/金额/日期。HTTP 直连本地解析 `application/pdf`：优先 Poppler `pdftotext`（PATH 可执行时），否则用内置 `unpdf`；纯文字无 OCR，标注从 1 开始的 PDF 物理页码，支持 `#page=121` 限定页，上限 6 MB 下载 / 8 秒解析 / 约 3 MB 文本。失败/无文字/超限时按启用顺序回退（只启用 `http` 可保持网址本地化）。
 - **缓存与临时文件：** HTTP 直连缓存最多 8 条正文（50 万字符、60 秒）及上次提取文本（不存 DOM 树）；GitHub、远端提取、失败和 `no-store` 不缓存。不会根据标题或正文的措辞自动换源或跳过缓存。带脚本但只有导航或控件的页面可提取内嵌 JSON（标注 `embedded data`，不执行脚本）。如果返回的是等待页，可以指定其他已启用的 `reader`。匿名搜索（`keenable`、`exa-mcp`、`parallel-mcp`）合并并发相同请求并缓存最多 16 条成功结果（30 秒）；HTTP 429 遵循 `Retry-After`（上限 60 秒，默认 5 秒）。带密钥/订阅搜索不复用。长正文或 `match` 未命中可能写入本地临时提取文件（每会话最多 8 份，FIFO 淘汰，退出/切换/重载时清理；`"spillToFile": false` 可关闭；GitHub、带查询参数或 `no-store` 不落盘）。可用 `reader` 指定其他已启用读取器，不连带调用无关远程服务；未命中不自动重试。
